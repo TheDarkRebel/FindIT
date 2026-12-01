@@ -1,0 +1,7 @@
+D:\IRPP\FileOrder\dist-lr6\FileOrder.exe
+D:\IRPP\FileOrder\dist-lr6\FileOrder.dll
+D:\IRPP\FileOrder\dist-lr6\FileOrder.deps.json
+D:\IRPP\FileOrder\dist-lr6\FileOrder.runtimeconfig.json
+D:\IRPP\FileOrder\dist-lr6\FileOrder.pdb
+D:\IRPP\FileOrder\dist-lr6\FileOrder.Core.dll
+D:\IRPP\FileOrder\dist-lr6\FileOrder.Core.pdb

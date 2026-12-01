@@ -1,0 +1,11 @@
+D:\IRPP\FileOrder\Core\bin\Release\net9.0\FileOrder.Core.deps.json
+D:\IRPP\FileOrder\Core\bin\Release\net9.0\FileOrder.Core.dll
+D:\IRPP\FileOrder\Core\bin\Release\net9.0\FileOrder.Core.pdb
+D:\IRPP\FileOrder\Core\obj\Release\net9.0\FileOrder.Core.GeneratedMSBuildEditorConfig.editorconfig
+D:\IRPP\FileOrder\Core\obj\Release\net9.0\FileOrder.Core.AssemblyInfoInputs.cache
+D:\IRPP\FileOrder\Core\obj\Release\net9.0\FileOrder.Core.AssemblyInfo.cs
+D:\IRPP\FileOrder\Core\obj\Release\net9.0\FileOrder.Core.csproj.CoreCompileInputs.cache
+D:\IRPP\FileOrder\Core\obj\Release\net9.0\FileOrder.Core.dll
+D:\IRPP\FileOrder\Core\obj\Release\net9.0\refint\FileOrder.Core.dll
+D:\IRPP\FileOrder\Core\obj\Release\net9.0\FileOrder.Core.pdb
+D:\IRPP\FileOrder\Core\obj\Release\net9.0\ref\FileOrder.Core.dll
