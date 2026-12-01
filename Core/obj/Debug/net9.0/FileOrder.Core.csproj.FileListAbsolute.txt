@@ -1,0 +1,12 @@
+C:\Users\known\Documents\FindIT\Core\bin\Debug\net9.0\FileOrder.Core.deps.json
+C:\Users\known\Documents\FindIT\Core\bin\Debug\net9.0\FileOrder.Core.dll
+C:\Users\known\Documents\FindIT\Core\bin\Debug\net9.0\FileOrder.Core.pdb
+C:\Users\known\Documents\FindIT\Core\obj\Debug\net9.0\FileOrder.Core.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\known\Documents\FindIT\Core\obj\Debug\net9.0\FileOrder.Core.AssemblyInfoInputs.cache
+C:\Users\known\Documents\FindIT\Core\obj\Debug\net9.0\FileOrder.Core.AssemblyInfo.cs
+C:\Users\known\Documents\FindIT\Core\obj\Debug\net9.0\FileOrder.Core.csproj.CoreCompileInputs.cache
+C:\Users\known\Documents\FindIT\Core\obj\Debug\net9.0\FileOrder.Core.sourcelink.json
+C:\Users\known\Documents\FindIT\Core\obj\Debug\net9.0\FileOrder.Core.dll
+C:\Users\known\Documents\FindIT\Core\obj\Debug\net9.0\refint\FileOrder.Core.dll
+C:\Users\known\Documents\FindIT\Core\obj\Debug\net9.0\FileOrder.Core.pdb
+C:\Users\known\Documents\FindIT\Core\obj\Debug\net9.0\ref\FileOrder.Core.dll
