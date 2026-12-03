@@ -116,4 +116,13 @@ foreach (var file in new[] { "settings.json", "index.json" }) {
 var journalData = Path.Combine(root, "corrupt-journal"); var journalArea = Path.Combine(root, "corrupt-journal-work"); Directory.CreateDirectory(journalArea); var journalEngine = new Engine(journalData); journalEngine.AddRoot(journalArea); var journalPayload = "{broken\n"; File.WriteAllText(Path.Combine(journalData, "journal.jsonl"), journalPayload);
 var journalMessage = RejectMessage(() => journalEngine.Journal()); var executeMessage = RejectMessage(() => journalEngine.Execute([], true)); Check(journalMessage.Contains("повреждён", StringComparison.OrdinalIgnoreCase) && executeMessage.Contains("повреждён", StringComparison.OrdinalIgnoreCase) && File.ReadAllText(Path.Combine(journalData, "journal.jsonl")) == journalPayload, "R-6 corrupt journal preserved and operations blocked");
 
+
+
+var taggedInIndex = e.Index.First(f => !Engine.IsInSafeZone(f.Path) && File.Exists(f.Path));
+e.SetTags(taggedInIndex.Path, ["проверка"]);
+Check(e.Search(null, null, null, null, null).Any(), "Search safely handles null string arguments");
+var occupiedUndo = e.Undo(safeEntry, true);
+Check(occupiedUndo.Contains("исходный путь уже занят", StringComparison.OrdinalIgnoreCase), "Undo explains occupied original path clearly");
+
+
 Console.WriteLine($"SUCCESS: {assertions} checks. Test files retained at {root}");
