@@ -4,17 +4,20 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Markup;
 using System.Windows.Threading;
 using FileOrder.Core;
 using Microsoft.Win32;
+using LayoutGrid = System.Windows.Controls.Grid;
 
 namespace FileOrder;
 public static class Program {
@@ -36,6 +39,8 @@ public static class Program {
     }
 }
 public class MainWindow : Window {
+    const double CollapsedSidebarWidth = 52;
+    static readonly Thickness ExpandedSidebarPadding = new(14);
     sealed record Palette(string Name, Color Accent, Color Background, Color Alternate, Color Border, Color Surface, Color Text, Color Muted);
     readonly Engine engine;
     readonly ContentControl content = new();
@@ -44,27 +49,56 @@ public class MainWindow : Window {
     readonly TextBlock status = new() { Text = "", Margin = new Thickness(24, 12, 24, 12), TextWrapping = TextWrapping.Wrap };
     TextBlock? indexUpdateState;
     readonly StackPanel navigation = new();
-    readonly Border sidebar = new() { Width = 215, Padding = new Thickness(20) };
-    readonly TextBlock paletteName = new() { Foreground = Brushes.White, FontSize = 12, Margin = new Thickness(0, 0, 0, 8) };
-    readonly CheckBox darkThemeToggle = new() { Content = "Тёмная тема", Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 10) };
+    readonly Border sidebar = new() { Padding = ExpandedSidebarPadding, ClipToBounds = true };
+    readonly ColumnDefinition sidebarColumn = new() { MaxWidth = 360 };
+    readonly GridSplitter sidebarSplitter = Splitter("Изменить ширину меню");
+    readonly DockPanel sidebarBody = new();
+    readonly GeometryDrawing menuIcon = new(null, new Pen(Brushes.Black, 1), Geometry.Parse("M 0,0 L 10,0 M 0,4 L 10,4 M 0,8 L 10,8"));
+    readonly Button menuToggle;
+    readonly ThemedWindowFrame windowFrame;
+    readonly Popup settingsPopup = new() { StaysOpen = false, AllowsTransparency = true, Placement = PlacementMode.Right, HorizontalOffset = 12 };
+    readonly Border settingsPanel = new() { Padding = new Thickness(18), CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Width = 270 };
+    readonly ComboBox paletteSelector = new() { MinHeight = 38, Margin = new Thickness(0, 0, 0, 16) };
+    readonly ControlTemplate tagInputTemplate = UiTemplates.EditableComboTemplate();
+    readonly Style tagItemStyle = UiTemplates.ComboItemStyle();
+    readonly CheckBox darkThemeToggle = new() { Content = "Тёмная тема", Margin = new Thickness(0, 0, 0, 10) };
+    bool sidebarCollapsed;
+    int sidebarTransition;
+    readonly double minExpandedSidebarWidth;
+    double sidebarWidth;
+    double previewWidth = 230;
+    bool showFileContents;
     readonly Palette[] lightPalettes = [
-        new("Лес", Color.FromRgb(38, 99, 75), Color.FromRgb(245, 247, 243), Color.FromRgb(247, 249, 246), Color.FromRgb(204, 218, 205), Colors.White, Color.FromRgb(29, 36, 32), Color.FromRgb(99, 110, 104)),
-        new("Океан", Color.FromRgb(32, 87, 122), Color.FromRgb(242, 247, 250), Color.FromRgb(245, 249, 252), Color.FromRgb(194, 213, 225), Colors.White, Color.FromRgb(27, 36, 42), Color.FromRgb(92, 108, 118)),
-        new("Графит", Color.FromRgb(67, 72, 78), Color.FromRgb(244, 245, 246), Color.FromRgb(248, 248, 248), Color.FromRgb(205, 208, 212), Colors.White, Color.FromRgb(31, 33, 36), Color.FromRgb(102, 106, 111))
+        P("Лес", "#32634E", "#F4F7F3", "#EDF2EC", "#CAD8CE", "#FFFFFF", "#25352C", "#606F65"),
+        P("Океан", "#355F7A", "#F2F6F9", "#EAF1F6", "#C6D5E0", "#FFFFFF", "#26343E", "#61717D"),
+        P("Графит", "#535B64", "#F4F5F6", "#EDEFF1", "#CDD2D7", "#FFFFFF", "#2D3339", "#68717A"),
+        P("Шалфей", "#526A52", "#F5F7F0", "#EDF1E6", "#D0D9C6", "#FFFFFF", "#303B2D", "#697562"),
+        P("Лаванда", "#6D5D86", "#F7F4FA", "#F0EAF5", "#D9CEE2", "#FFFFFF", "#38303F", "#786B83"),
+        P("Песок", "#7B6548", "#FAF7F1", "#F3EEE3", "#DED3BF", "#FFFFFF", "#3E352B", "#7C705E"),
+        P("Роза", "#865E68", "#FAF4F5", "#F5EAED", "#E2CDD3", "#FFFFFF", "#403137", "#806B73"),
+        P("Сланец", "#526A79", "#F3F7F8", "#EAF0F2", "#CBD7DE", "#FFFFFF", "#2E3940", "#657780")
     ];
     readonly Palette[] darkPalettes = [
-        new("Северное сияние", Color.FromRgb(31, 133, 119), Color.FromRgb(12, 20, 28), Color.FromRgb(26, 42, 52), Color.FromRgb(56, 82, 92), Color.FromRgb(20, 31, 41), Color.FromRgb(232, 241, 244), Color.FromRgb(151, 174, 184)),
-        new("Аметист", Color.FromRgb(115, 74, 153), Color.FromRgb(24, 18, 30), Color.FromRgb(50, 39, 58), Color.FromRgb(82, 65, 94), Color.FromRgb(37, 29, 44), Color.FromRgb(242, 235, 245), Color.FromRgb(190, 168, 198)),
-        new("Медная ночь", Color.FromRgb(145, 77, 45), Color.FromRgb(27, 20, 17), Color.FromRgb(53, 40, 34), Color.FromRgb(91, 68, 56), Color.FromRgb(40, 30, 26), Color.FromRgb(246, 238, 232), Color.FromRgb(198, 172, 156))
+        P("Лес", "#3F6759", "#141E1A", "#22352B", "#3C5448", "#1B2922", "#E5EDE7", "#A4B5A9"),
+        P("Океан", "#3F6178", "#141D25", "#233440", "#3C5264", "#1B2833", "#E5ECF2", "#A3B4C3"),
+        P("Графит", "#535D67", "#1A1D21", "#2B3036", "#484F58", "#23272D", "#E7EAEE", "#ADB4BD"),
+        P("Шалфей", "#53684D", "#1B2018", "#2E3828", "#4B5A41", "#252D20", "#E8EDDF", "#AFBCA2"),
+        P("Лаванда", "#655577", "#201B27", "#352D40", "#564962", "#2B2433", "#EEE7F3", "#BCAFC8"),
+        P("Песок", "#746149", "#242019", "#3B3327", "#60523F", "#30291F", "#F0EADD", "#C2B49C"),
+        P("Роза", "#79565F", "#251B20", "#3E2C34", "#624650", "#32242B", "#F2E5EA", "#C6AAB6"),
+        P("Сланец", "#4D6672", "#192125", "#2B3940", "#455C66", "#222D33", "#E5EDF0", "#A9BCC5")
     ];
     Palette[] ActivePalettes => darkTheme ? darkPalettes : lightPalettes;
     Palette CurrentPalette => ActivePalettes[paletteIndex];
     Brush accent = new SolidColorBrush(Color.FromRgb(38, 99, 75));
     int paletteIndex;
     readonly ObservableCollection<PlanRow> plan = [];
-    List<FileEntry> results = [];
+    ObservableCollection<FileEntry> results = [];
+    Action? refreshFilePreview;
+    bool updatingTagChoices;
     DataGrid? resultGrid, planGrid;
-    TextBox query = new(), type = new(), tagQuery = new();
+    TextBox query = new(), type = new();
+    ComboBox tagQuery = new();
     DatePicker from = new(), to = new();
     readonly Dictionary<string, FrameworkElement> tutorialTargets = [];
     FrameworkElement? tutorialHighlight;
@@ -76,6 +110,11 @@ public class MainWindow : Window {
     bool darkTheme;
     bool indexRefreshing;
     bool busy;
+    static Palette P(string name, string accent, string background, string alternate, string border, string surface, string text, string muted) {
+        static Color Parse(string hex) => (Color)ColorConverter.ConvertFromString(hex);
+        return new Palette(name, Parse(accent), Parse(background), Parse(alternate), Parse(border), Parse(surface), Parse(text), Parse(muted));
+    }
+
     public MainWindow() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FileOrder")) { }
     internal MainWindow(string dataDirectory) {
         engine = new Engine(dataDirectory);
@@ -86,7 +125,7 @@ public class MainWindow : Window {
         Background = new SolidColorBrush(CurrentPalette.Background); FontFamily = new FontFamily("Segoe UI"); FontSize = 14;
         Language = XmlLanguage.GetLanguage("ru-RU");
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        var buttonStyle = new Style(typeof(Button));
+        var buttonStyle = UiTemplates.ButtonStyle();
         buttonStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(15, 9, 15, 9)));
         buttonStyle.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0, 0, 8, 8)));
         buttonStyle.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(CurrentPalette.Surface)));
@@ -94,7 +133,8 @@ public class MainWindow : Window {
         buttonStyle.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(CurrentPalette.Border)));
         Resources.Add(typeof(Button), buttonStyle);
         var textStyle = new Style(typeof(TextBox));
-        textStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(9)));
+        textStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(12, 8, 12, 8)));
+        textStyle.Setters.Add(new Setter(Control.TemplateProperty, UiTemplates.TextBoxTemplate()));
         textStyle.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(CurrentPalette.Surface)));
         textStyle.Setters.Add(new Setter(Control.ForegroundProperty, new SolidColorBrush(CurrentPalette.Text)));
         textStyle.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(CurrentPalette.Border)));
@@ -104,29 +144,52 @@ public class MainWindow : Window {
         Content = rootLayer; rootLayer.Children.Add(shell);
         Panel.SetZIndex(tutorialOverlay, 1000); rootLayer.Children.Add(tutorialOverlay);
         DockPanel.SetDock(status, Dock.Bottom); shell.Children.Add(status);
-        DockPanel.SetDock(sidebar, Dock.Left); shell.Children.Add(sidebar);
-        var sidebarLayout = new System.Windows.Controls.Grid();
-        sidebarLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        sidebarLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        sidebar.Child = sidebarLayout; sidebarLayout.Children.Add(navigation);
-        navigation.Children.Add(new TextBlock { Text = "Файлопорядок", FontSize = 23, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 12, 0, 4) });
-        navigation.Children.Add(new Border { Height = 36, Background = Brushes.Transparent });
-        navigation.Children.Add(Button("Рабочие папки", ShowFolders));
-        navigation.Children.Add(Button("Поиск файлов", ShowSearch));
-        navigation.Children.Add(Button("План сортировки", ShowPlan));
-        navigation.Children.Add(Button("Журнал и отмена", ShowJournal));
-        var palettePanel = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
-        System.Windows.Controls.Grid.SetRow(palettePanel, 1); sidebarLayout.Children.Add(palettePanel);
-        palettePanel.Children.Add(Button("Повторить обучение", () => ShowTutorial(false)));
-        darkThemeToggle.IsChecked = darkTheme;
-        darkThemeToggle.Checked += (_, _) => SetDarkTheme(true);
-        darkThemeToggle.Unchecked += (_, _) => SetDarkTheme(false);
-        palettePanel.Children.Add(darkThemeToggle);
-        palettePanel.Children.Add(paletteName);
-        var paletteButtons = new WrapPanel(); palettePanel.Children.Add(paletteButtons);
-        paletteButtons.Children.Add(Button("←", () => SwitchPalette(-1)));
-        paletteButtons.Children.Add(Button("→", () => SwitchPalette(1)));
-        content.Margin = new Thickness(28, 22, 28, 8); shell.Children.Add(content);
+        var layout = new LayoutGrid();
+        layout.ColumnDefinitions.Add(sidebarColumn);
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 540 });
+        shell.Children.Add(layout);
+        layout.Children.Add(sidebar);
+        LayoutGrid.SetColumn(sidebarSplitter, 1);
+        layout.Children.Add(sidebarSplitter);
+        sidebarSplitter.DragCompleted += (_, _) => sidebarWidth = sidebarColumn.ActualWidth;
+
+        var sidebarLayout = new DockPanel();
+        sidebar.Child = sidebarLayout;
+        menuToggle = Button("", ToggleSidebar);
+        menuToggle.Content = new Image { Source = new DrawingImage(menuIcon), Width = 10, Height = 10 };
+        menuToggle.Width = menuToggle.Height = 32;
+        menuToggle.Margin = new Thickness(0, 0, 0, 24);
+        menuToggle.Padding = new Thickness(0);
+        menuToggle.Template = UiTemplates.ButtonTemplate(16);
+        menuToggle.HorizontalContentAlignment = HorizontalAlignment.Center;
+        menuToggle.VerticalContentAlignment = VerticalAlignment.Center;
+        menuToggle.ToolTip = "Свернуть меню";
+        AutomationProperties.SetName(menuToggle, "Свернуть меню");
+        Top(sidebarLayout, menuToggle);
+        sidebarLayout.Children.Add(sidebarBody);
+
+        navigation.Children.Add(NavigationButton("Рабочие папки", ShowFolders));
+        navigation.Children.Add(NavigationButton("Поиск файлов", ShowSearch));
+        navigation.Children.Add(NavigationButton("План сортировки", ShowPlan));
+        navigation.Children.Add(NavigationButton("Журнал и отмена", ShowJournal));
+        var settings = NavigationButton("⚙  Настройки", () => settingsPopup.IsOpen = !settingsPopup.IsOpen);
+        DockPanel.SetDock(settings, Dock.Bottom);
+        sidebarBody.Children.Add(settings);
+        sidebarBody.Children.Add(navigation);
+        ConfigureSettings(settings);
+
+        sidebarBody.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        sidebarBody.MinWidth = Math.Ceiling(sidebarBody.DesiredSize.Width);
+        minExpandedSidebarWidth = sidebarBody.MinWidth + ExpandedSidebarPadding.Left + ExpandedSidebarPadding.Right;
+        sidebarColumn.MinWidth = minExpandedSidebarWidth;
+        sidebarWidth = minExpandedSidebarWidth + 12;
+        sidebarColumn.Width = new GridLength(sidebarWidth);
+
+        content.Margin = new Thickness(24, 22, 24, 8);
+        LayoutGrid.SetColumn(content, 2);
+        layout.Children.Add(content);
+        windowFrame = new ThemedWindowFrame(this);
         Closing += (_, e) => { if (busy) { e.Cancel = true; status.Text = "Дождитесь завершения текущей операции."; } };
         Closed += (_, _) => { indexDebounceTimer.Stop(); indexAgeTimer.Stop(); DisposeIndexWatchers(); };
         indexDebounceTimer.Tick += (_, _) => {
@@ -175,6 +238,10 @@ public class MainWindow : Window {
         else if (index <= 9) ShowPlan();
         else ShowJournal();
         if (!tutorialTargets.TryGetValue(keys[index], out var target)) return;
+        if (keys[index] == "tags" && target is DataGrid grid) {
+            UpdateLayout();
+            target = FindVisualChild<DataGridColumnHeader>(grid, header => Equals(header.Column?.Header, "Теги")) ?? target;
+        }
         tutorialHighlight = target;
         target.BringIntoView();
         UpdateLayout();
@@ -217,9 +284,96 @@ public class MainWindow : Window {
         if (primary) { b.Tag = "Primary"; b.Background = accent; b.Foreground = Brushes.White; }
         b.Click += (_, _) => { try { action(); } catch (Exception ex) { Alert(ex.Message); } }; return b;
     }
-    void SwitchPalette(int direction) {
-        paletteIndex = (paletteIndex + direction + ActivePalettes.Length) % ActivePalettes.Length;
-        engine.Settings.PaletteIndex = paletteIndex; engine.SaveSettings(); ApplyPalette();
+    Button NavigationButton(string text, Action action) {
+        var button = Button(text, action);
+        button.HorizontalAlignment = HorizontalAlignment.Stretch;
+        button.HorizontalContentAlignment = HorizontalAlignment.Left;
+        button.Margin = new Thickness(0, 0, 0, 10);
+        button.Padding = new Thickness(14, 12, 14, 12);
+        button.MinHeight = 46;
+        button.FontSize = 13;
+        return button;
+    }
+
+    static GridSplitter Splitter(string label) {
+        var splitter = new GridSplitter {
+            Width = 8, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
+            ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+            Background = Brushes.Transparent, ShowsPreview = true, ToolTip = label
+        };
+        AutomationProperties.SetName(splitter, label);
+        return splitter;
+    }
+
+    void ToggleSidebar() {
+        var actualWidth = sidebarColumn.ActualWidth;
+        if (!sidebarCollapsed && !sidebarColumn.HasAnimatedProperties) sidebarWidth = actualWidth;
+        sidebarCollapsed = !sidebarCollapsed;
+        settingsPopup.IsOpen = false;
+        var transition = ++sidebarTransition;
+        var target = sidebarCollapsed ? CollapsedSidebarWidth : Math.Max(sidebarWidth, minExpandedSidebarWidth);
+        var padding = sidebarCollapsed ? new Thickness(10) : ExpandedSidebarPadding;
+        var opacity = sidebarCollapsed ? 0d : 1d;
+        var label = sidebarCollapsed ? "Развернуть меню" : "Свернуть меню";
+        menuToggle.ToolTip = label;
+        AutomationProperties.SetName(menuToggle, label);
+        sidebarSplitter.Visibility = Visibility.Collapsed;
+        sidebarColumn.MinWidth = CollapsedSidebarWidth;
+        sidebarBody.Visibility = Visibility.Visible;
+        sidebarBody.IsEnabled = !sidebarCollapsed;
+
+        void Finish() {
+            if (transition != sidebarTransition) return;
+            sidebarColumn.BeginAnimation(ColumnDefinition.WidthProperty, null);
+            sidebar.BeginAnimation(Border.PaddingProperty, null);
+            sidebarBody.BeginAnimation(OpacityProperty, null);
+            sidebarColumn.Width = new GridLength(target);
+            sidebarColumn.MinWidth = sidebarCollapsed ? CollapsedSidebarWidth : minExpandedSidebarWidth;
+            sidebar.Padding = padding;
+            sidebarBody.Opacity = opacity;
+            sidebarBody.Visibility = sidebarSplitter.Visibility =
+                sidebarCollapsed ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        if (!SystemParameters.ClientAreaAnimation) { Finish(); return; }
+        var duration = TimeSpan.FromMilliseconds(240);
+        sidebar.BeginAnimation(Border.PaddingProperty, new ThicknessAnimation(padding, duration));
+        sidebarBody.BeginAnimation(OpacityProperty, new DoubleAnimation(opacity, duration));
+        var width = new SidebarWidthAnimation { From = actualWidth, To = target, Duration = duration };
+        width.Completed += (_, _) => Finish();
+        sidebarColumn.BeginAnimation(ColumnDefinition.WidthProperty, width);
+    }
+
+    void ConfigureSettings(Button settings) {
+        settingsPopup.PlacementTarget = settings;
+        settingsPopup.Child = settingsPanel;
+        sidebarBody.Children.Add(settingsPopup);
+        settingsPopup.Opened += (_, _) => ApplyPalette();
+        var panel = new StackPanel();
+        settingsPanel.Child = panel;
+        panel.Children.Add(new TextBlock { Text = "Настройки", FontSize = 20, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 16) });
+        darkThemeToggle.IsChecked = darkTheme;
+        darkThemeToggle.Checked += (_, _) => SetDarkTheme(true);
+        darkThemeToggle.Unchecked += (_, _) => SetDarkTheme(false);
+        panel.Children.Add(darkThemeToggle);
+        panel.Children.Add(new TextBlock { Text = "Цветовая палитра", Margin = new Thickness(0, 6, 0, 6) });
+        paletteSelector.Template = UiTemplates.PaletteTemplate();
+        paletteSelector.ItemsSource = ActivePalettes.Select(palette => palette.Name).ToArray();
+        paletteSelector.SelectedIndex = paletteIndex;
+        paletteSelector.ItemContainerStyle = UiTemplates.ComboItemStyle();
+        AutomationProperties.SetName(paletteSelector, "Цветовая палитра");
+        paletteSelector.SelectionChanged += (_, _) => {
+            if (paletteSelector.SelectedIndex < 0 || paletteSelector.SelectedIndex == paletteIndex) return;
+            paletteIndex = paletteSelector.SelectedIndex;
+            engine.Settings.PaletteIndex = paletteIndex;
+            engine.SaveSettings();
+            ApplyPalette();
+        };
+        panel.Children.Add(paletteSelector);
+        panel.Children.Add(Button("Повторить обучение", () => {
+            settingsPopup.IsOpen = false;
+            ShowTutorial(false);
+        }));
     }
     void SetDarkTheme(bool enabled) {
         if (darkTheme == enabled) return;
@@ -230,8 +384,18 @@ public class MainWindow : Window {
         Background = new SolidColorBrush(palette.Background); Foreground = new SolidColorBrush(palette.Text);
         content.Background = new SolidColorBrush(palette.Background);
         if (content.Content is Panel page) page.Background = new SolidColorBrush(palette.Background);
-        sidebar.Background = accent; paletteName.Text = "Палитра: " + palette.Name;
+        sidebar.Background = accent;
+        Resources["PaletteSurface"] = new SolidColorBrush(palette.Surface);
+        Resources["PaletteBorder"] = new SolidColorBrush(palette.Border);
+        Resources["PaletteText"] = new SolidColorBrush(palette.Text);
+        Resources["PaletteAccent"] = accent;
         ApplyPaletteTo(this, palette);
+        settingsPanel.Background = (Brush)Resources["PaletteSurface"];
+        settingsPanel.BorderBrush = (Brush)Resources["PaletteBorder"];
+        ApplyPaletteTo(settingsPanel, palette);
+        windowFrame.Apply(palette.Alternate, palette.Border, palette.Text);
+        menuToggle.Background = new SolidColorBrush(palette.Alternate);
+        menuIcon.Pen = new Pen((Brush)Resources["PaletteText"], 1);
     }
     void ApplyPaletteAfterLayout(DependencyObject page) {
         ApplyPaletteTo(page, CurrentPalette);
@@ -264,6 +428,7 @@ public class MainWindow : Window {
             return new ControlTemplate(type) { VisualTree = frame };
         }
         var day = new Style(typeof(CalendarDayButton));
+        day.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 22d)); day.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 22d));
         day.Setters.Add(new Setter(Control.BackgroundProperty, surface)); day.Setters.Add(new Setter(Control.ForegroundProperty, text));
         day.Setters.Add(new Setter(Control.BorderBrushProperty, Brushes.Transparent)); day.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(1)));
         day.Setters.Add(new Setter(Control.TemplateProperty, CellTemplate(typeof(CalendarDayButton), new CornerRadius(4))));
@@ -276,9 +441,12 @@ public class MainWindow : Window {
         var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
         disabled.Setters.Add(new Setter(Control.ForegroundProperty, muted)); day.Triggers.Add(disabled);
         var month = new Style(typeof(CalendarButton));
+        month.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 50d)); month.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 32d));
         month.Setters.Add(new Setter(Control.BackgroundProperty, surface)); month.Setters.Add(new Setter(Control.ForegroundProperty, text)); month.Setters.Add(new Setter(Control.BorderBrushProperty, border));
         month.Setters.Add(new Setter(Control.TemplateProperty, CellTemplate(typeof(CalendarButton), new CornerRadius(4))));
         var calendar = new Style(typeof(Calendar));
+        calendar.Setters.Add(new Setter(FrameworkElement.LayoutTransformProperty, new ScaleTransform(1.45, 1.45)));
+        calendar.Setters.Add(new Setter(Control.FontSizeProperty, 13d));
         calendar.Setters.Add(new Setter(Control.BackgroundProperty, surface)); calendar.Setters.Add(new Setter(Control.ForegroundProperty, text));
         calendar.Setters.Add(new Setter(Control.BorderBrushProperty, border)); calendar.Setters.Add(new Setter(Calendar.CalendarDayButtonStyleProperty, day));
         calendar.Setters.Add(new Setter(Calendar.CalendarButtonStyleProperty, month));
@@ -301,6 +469,7 @@ public class MainWindow : Window {
         if (node is DatePicker picker) { picker.Background = surface; picker.Foreground = textBrush; picker.BorderBrush = border; picker.CalendarStyle = CalendarStyle(palette); }
         if (node is ListBox list) { list.Background = surface; list.Foreground = textBrush; list.BorderBrush = border; }
         if (node is ComboBox combo) { combo.Background = surface; combo.Foreground = textBrush; combo.BorderBrush = border; }
+        if (node is GridSplitter splitter) splitter.Background = border;
         if (node is CheckBox check) check.Foreground = inSidebar ? Brushes.White : textBrush;
         if (node is DataGrid grid) { grid.Background = surface; grid.RowBackground = surface; grid.Foreground = textBrush; grid.AlternatingRowBackground = new SolidColorBrush(palette.Alternate); grid.BorderBrush = border; grid.HorizontalGridLinesBrush = border; grid.VerticalGridLinesBrush = border; }
         if (node is DataGridColumnHeader header) { header.Background = surface; header.Foreground = textBrush; header.BorderBrush = border; }
@@ -402,6 +571,7 @@ public class MainWindow : Window {
         return (number % 10) switch { 1 => one, 2 or 3 or 4 => few, _ => many };
     }
     DockPanel Page(string title, string subtitle) {
+        refreshFilePreview = null;
         var page = new DockPanel { Background = new SolidColorBrush(CurrentPalette.Background) }; var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 20) };
         heading.Children.Add(new TextBlock { Text = title, Tag = "Accent", FontSize = 30, FontWeight = FontWeights.SemiBold, Foreground = HeadingAccent() });
         if (!string.IsNullOrWhiteSpace(subtitle)) heading.Children.Add(new TextBlock { Text = subtitle, Tag = "Muted", Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(CurrentPalette.Muted) });
@@ -433,48 +603,104 @@ public class MainWindow : Window {
         body.Children.Add(Button("Показать пропущенные пути", () => Alert(engine.ScanWarnings.Count == 0 ? "Пропущенных путей нет." : $"Всего пропущено: {engine.ScanWarnings.Count}. Показаны первые {Math.Min(50, engine.ScanWarnings.Count)} (предел — 50).\n\n{string.Join("\n", engine.ScanWarnings.Take(50))}")));
         ApplyPaletteAfterLayout(page);
     }
+    string[] KnownTags() => engine.Settings.FileTags.Values.SelectMany(tags => tags)
+        .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(tag => tag, StringComparer.CurrentCultureIgnoreCase).ToArray();
+
+    DatePicker DateField(string hint) => new() {
+        Width = 152, MinHeight = 38,
+        Margin = new Thickness(0, 0, 10, 0), ToolTip = hint,
+        Language = XmlLanguage.GetLanguage("ru-RU"), SelectedDateFormat = DatePickerFormat.Short,
+        Template = UiTemplates.DateTemplate()
+    };
+
     void ShowSearch() {
         currentView = "search";
         tutorialTargets.Clear();
-        var page = Page("Найдите нужное", "Поиск по локальному индексу. Выберите файл для предпросмотра; Ctrl и Shift позволяют выбрать несколько файлов.");
+        var page = Page("Найдите нужное", "Поиск по локальному индексу. Ctrl и Shift позволяют выбрать несколько файлов.");
         var filters = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
         query = new TextBox { Width = 270, ToolTip = "Часть имени файла", Margin = new Thickness(0, 0, 10, 0) };
         tutorialTargets["query"] = query;
         type = new TextBox { Width = 90, ToolTip = "Расширение, например pdf", Margin = new Thickness(0, 0, 10, 0) };
-        tagQuery = new TextBox { Width = 130, ToolTip = "Часть тега", Margin = new Thickness(0, 0, 10, 0) };
-        from = new DatePicker { Width = 130, ToolTip = "Изменён с", Margin = new Thickness(0, 0, 10, 0), SelectedDateFormat = DatePickerFormat.Short };
-        to = new DatePicker { Width = 130, ToolTip = "Изменён по", SelectedDateFormat = DatePickerFormat.Short };
+        tagQuery = new ComboBox { Width = 145, MinHeight = 42, IsEditable = true, IsTextSearchEnabled = false,
+            Template = tagInputTemplate, ItemContainerStyle = tagItemStyle,
+            ItemsSource = KnownTags(), ToolTip = "Выберите тег или введите часть названия", Margin = new Thickness(0, 0, 10, 0) };
+        from = DateField("Изменён с"); to = DateField("Изменён по");
         foreach (var pair in new (string, FrameworkElement)[] { ("Часть имени", query), ("Тип", type), ("Тег", tagQuery), ("Дата с", from), ("Дата по", to) }) { var s = new StackPanel(); s.Children.Add(new TextBlock { Text = pair.Item1, Margin = new Thickness(0,0,0,5) }); s.Children.Add(pair.Item2); filters.Children.Add(s); }
         Top(page, filters);
-        var actions = new System.Windows.Controls.Grid();
-        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var actions = new DockPanel();
         Top(page, actions);
-        var fileActions = new WrapPanel(); actions.Children.Add(fileActions);
-        fileActions.Children.Add(Button("Сбросить фильтры", () => { query.Clear(); type.Clear(); tagQuery.Clear(); from.SelectedDate = null; to.SelectedDate = null; RefreshSearch(); }));
+        var fileActions = new WrapPanel(); Top(actions, fileActions);
+        fileActions.Children.Add(Button("Сбросить фильтры", () => { query.Clear(); type.Clear(); tagQuery.SelectedIndex = -1; tagQuery.Text = ""; from.SelectedDate = null; to.SelectedDate = null; RefreshSearch(); }));
         var sort = Button("Сортировать выбранное", () => BuildPlan(false), true);
         fileActions.Children.Add(sort); tutorialTargets["sort"] = sort;
         var safe = Button("В безопасную зону", () => BuildPlan(true));
         fileActions.Children.Add(safe); tutorialTargets["safe"] = safe;
         fileActions.Children.Add(Button("Открыть файл", () => OpenSelected(false))); fileActions.Children.Add(Button("Показать в папке", () => OpenSelected(true)));
-        var tags = Button("Теги файла", EditSelectedTags); fileActions.Children.Add(tags); tutorialTargets["tags"] = tags;
-        var updateGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
+        var updateGroup = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
         updateGroup.Children.Add(Button("Обновить", () => RefreshIndex(false, false)));
         indexUpdateState = new TextBlock { Tag = "Muted", Foreground = new SolidColorBrush(CurrentPalette.Muted), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 8) };
-        updateGroup.Children.Add(indexUpdateState); System.Windows.Controls.Grid.SetColumn(updateGroup, 1); actions.Children.Add(updateGroup); UpdateIndexStateText();
-        var layout = new System.Windows.Controls.Grid(); layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(260) }); page.Children.Add(layout);
-        resultGrid = Grid(); Column(resultGrid, "Имя", "Name", 200); Column(resultGrid, "Тип", "Type", 60); Column(resultGrid, "Теги", "Tags", 160); Column(resultGrid, "Байт", "Size", 80); Column(resultGrid, "Изменён (UTC)", "Modified", 150); Column(resultGrid, "Путь", "Path", 380);
-        tutorialTargets["results"] = resultGrid;
-        layout.Children.Add(resultGrid);
-        var preview = new StackPanel { Margin = new Thickness(18, 0, 0, 0) }; var scroll = new ScrollViewer { Content = preview, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; System.Windows.Controls.Grid.SetColumn(scroll, 1); layout.Children.Add(scroll);
-        preview.Children.Add(new TextBlock { Text = "Предпросмотр\n\nВыберите файл в таблице", TextWrapping = TextWrapping.Wrap });
-        resultGrid.SelectionChanged += (_, _) => { preview.Children.Clear(); if (resultGrid.SelectedItem is FileEntry f) Preview(f, preview); };
-        query.TextChanged += (_, _) => RefreshSearch(); type.TextChanged += (_, _) => RefreshSearch(); tagQuery.TextChanged += (_, _) => RefreshSearch(); from.SelectedDateChanged += (_, _) => RefreshSearch(); to.SelectedDateChanged += (_, _) => RefreshSearch(); RefreshSearch();
+        updateGroup.Children.Add(indexUpdateState); actions.Children.Add(updateGroup); UpdateIndexStateText();
+
+        var showPreview = new CheckBox {
+            Content = "Показывать содержимое файла", IsChecked = showFileContents,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        Top(page, showPreview);
+        var layout = new LayoutGrid();
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 240 });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var previewColumn = new ColumnDefinition { Width = new GridLength(0) };
+        layout.ColumnDefinitions.Add(previewColumn);
+        page.Children.Add(layout);
+
+        var grid = Grid(true);
+        resultGrid = grid;
+        Column(grid, "Имя", "Name", 200); Column(grid, "Тип", "Type", 60); AddTagsColumn(grid);
+        Column(grid, "Байт", "Size", 80); Column(grid, "Изменён (UTC)", "Modified", 150); Column(grid, "Путь", "Path", 380);
+        tutorialTargets["results"] = grid;
+        tutorialTargets["tags"] = grid;
+        layout.Children.Add(grid);
+
+        var preview = new StackPanel { Margin = new Thickness(12, 0, 0, 0) };
+        var scroll = new ScrollViewer { Content = preview, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        LayoutGrid.SetColumn(scroll, 2);
+        layout.Children.Add(scroll);
+        var splitter = Splitter("Изменить ширину сведений о файле");
+        LayoutGrid.SetColumn(splitter, 1);
+        layout.Children.Add(splitter);
+        splitter.DragCompleted += (_, _) => previewWidth = previewColumn.ActualWidth;
+
+        void UpdatePreview() {
+            preview.Children.Clear();
+            if (!showFileContents) return;
+            if (grid.SelectedItem is FileEntry file) Preview(file, preview);
+            else preview.Children.Add(new TextBlock { Text = "Сведения о файле\n\nВыберите файл в таблице", TextWrapping = TextWrapping.Wrap });
+            ApplyPaletteTo(preview, CurrentPalette);
+        }
+        void UpdatePreviewLayout() {
+            scroll.Visibility = splitter.Visibility = showFileContents ? Visibility.Visible : Visibility.Collapsed;
+            previewColumn.MinWidth = showFileContents ? 180 : 0;
+            previewColumn.MaxWidth = showFileContents ? Math.Clamp(layout.ActualWidth - 248, 180, 420) : 0;
+            previewColumn.Width = new GridLength(showFileContents ? Math.Min(previewWidth, previewColumn.MaxWidth) : 0);
+        }
+        void TogglePreview(object sender, RoutedEventArgs e) {
+            showFileContents = showPreview.IsChecked == true;
+            UpdatePreviewLayout();
+            UpdatePreview();
+        }
+        refreshFilePreview = UpdatePreview;
+        showPreview.Checked += TogglePreview;
+        showPreview.Unchecked += TogglePreview;
+        layout.SizeChanged += (_, _) => UpdatePreviewLayout();
+        grid.SelectionChanged += (_, _) => UpdatePreview();
+        UpdatePreviewLayout();
+        UpdatePreview();
+        query.TextChanged += (_, _) => RefreshSearch(); type.TextChanged += (_, _) => RefreshSearch(); tagQuery.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => { if (!updatingTagChoices) Dispatcher.InvokeAsync(() => { if (currentView == "search") RefreshSearch(); }); })); from.SelectedDateChanged += (_, _) => RefreshSearch(); to.SelectedDateChanged += (_, _) => RefreshSearch(); RefreshSearch();
         ApplyPaletteAfterLayout(page);
     }
     void RefreshSearch() {
         try {
-            results = engine.Search(query.Text, type.Text.Trim(), from.SelectedDate, to.SelectedDate, tagQuery.Text.Trim()).ToList();
+            results = new(engine.Search(query.Text, type.Text.Trim(), from.SelectedDate, to.SelectedDate, tagQuery.Text.Trim()));
             foreach (var file in results) file.Tags = engine.GetTagText(file.Path);
             if (resultGrid != null) resultGrid.ItemsSource = results;
             status.Text = !engine.HasIndexSnapshot
@@ -491,7 +717,7 @@ public class MainWindow : Window {
     void Preview(FileEntry f, StackPanel panel) {
         panel.Children.Add(new TextBlock { Text = f.Name, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
         var tagText = engine.GetTagText(f.Path);
-        panel.Children.Add(new TextBlock { Text = $"{f.Size:N0} байт\n{f.Modified.ToLocalTime():g}\nТеги: {(tagText == "" ? "нет" : tagText)}\n{f.Path}", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 18) });
+        panel.Children.Add(new TextBlock { Text = $"{f.Size:N0} байт\n{f.Modified.ToLocalTime():g} (локальное время)\nТеги: {(tagText == "" ? "нет" : tagText)}\n{f.Path}", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 18) });
         try {
             engine.ValidatePath(f.Path); if (!File.Exists(f.Path)) throw new IOException("Файл не найден. Обновите индекс.");
             if (new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif" }.Contains(f.Type) && f.Size <= 20_000_000) {
@@ -503,21 +729,85 @@ public class MainWindow : Window {
             } else panel.Children.Add(new TextBlock { Text = "Предпросмотр этого формата недоступен. Метаданные показаны выше; файл можно открыть в привычном приложении.", TextWrapping = TextWrapping.Wrap });
         } catch (Exception ex) { panel.Children.Add(new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap }); }
     }
-    void EditSelectedTags() {
-        if (resultGrid?.SelectedItems.Count != 1 || resultGrid.SelectedItem is not FileEntry file) { Alert("Выберите один файл, которому нужно изменить теги."); return; }
-        var selectedPath = file.Path;
-        var palette = CurrentPalette;
-        var dialog = new TagEditorWindow(file.Name, engine.GetTags(file.Path), palette.Accent, palette.Background, palette.Surface, palette.Border, palette.Text, palette.Muted) { Owner = this };
-        if (dialog.ShowDialog() != true) return;
-        engine.SetTags(file.Path, dialog.Tags);
-        RefreshSearch();
-        var refreshed = results.FirstOrDefault(item => string.Equals(item.Path, selectedPath, StringComparison.OrdinalIgnoreCase));
-        if (resultGrid != null && refreshed != null) {
-            resultGrid.SelectedItem = null;
-            resultGrid.SelectedItem = refreshed;
-            resultGrid.ScrollIntoView(refreshed);
-        }
-        status.Text = dialog.Tags.Count == 0 ? $"Теги файла «{file.Name}» удалены." : $"Теги файла «{file.Name}» сохранены.";
+    void AddTagsColumn(DataGrid grid) {
+        var column = new DataGridTemplateColumn {
+            Header = "Теги", Width = 160, SortMemberPath = "Tags",
+            CellTemplate = (DataTemplate)XamlReader.Parse("""
+                <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                    <TextBlock Text="{Binding Tags}" VerticalAlignment="Center" Margin="3,0"
+                               ToolTip="Нажмите, чтобы изменить теги"/>
+                </DataTemplate>
+                """),
+            CellEditingTemplate = (DataTemplate)XamlReader.Parse("""
+                <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                    <ComboBox IsEditable="True" IsTextSearchEnabled="False"
+                              ToolTip="Выберите тег или введите несколько через запятую"/>
+                </DataTemplate>
+                """)
+        };
+        grid.Columns.Add(column);
+        var cells = new Style(typeof(DataGridCell));
+        cells.Setters.Add(new EventSetter(UIElement.PreviewMouseLeftButtonDownEvent,
+            new System.Windows.Input.MouseButtonEventHandler((sender, e) => {
+                var cell = (DataGridCell)sender;
+                if (cell.IsEditing || System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.None) return;
+                grid.SelectedItem = cell.DataContext;
+                grid.CurrentCell = new DataGridCellInfo(cell.DataContext, column);
+                cell.Focus();
+                e.Handled = grid.BeginEdit();
+            })));
+        column.CellStyle = cells;
+
+        ComboBox? editor = null;
+        grid.PreparingCellForEdit += (_, e) => {
+            if (e.Column != column || e.Row.Item is not FileEntry file) return;
+            e.EditingElement.ApplyTemplate();
+            editor = FindVisualChild<ComboBox>(e.EditingElement);
+            if (editor == null) return;
+            editor.Template = tagInputTemplate;
+            editor.ItemContainerStyle = tagItemStyle;
+            editor.Background = new SolidColorBrush(CurrentPalette.Surface);
+            editor.Foreground = new SolidColorBrush(CurrentPalette.Text);
+            editor.BorderBrush = new SolidColorBrush(CurrentPalette.Border);
+            editor.ItemsSource = KnownTags();
+            editor.Text = engine.GetTagText(file.Path);
+            editor.Focus();
+        };
+        grid.CellEditEnding += (_, e) => {
+            if (e.Column != column || editor == null || e.EditAction != DataGridEditAction.Commit
+                || e.Row.Item is not FileEntry file || editor.Text == file.Tags) return;
+            var tags = editor.Text.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            try { engine.SetTags(file.Path, tags); }
+            catch (Exception ex) { e.Cancel = true; status.Text = ex.Message; return; }
+            file.Tags = engine.GetTagText(file.Path);
+            Dispatcher.InvokeAsync(() => {
+                if (currentView != "search" || grid != resultGrid) return;
+                RefreshTagsForFile(file);
+            });
+        };
+    }
+
+    static T? FindVisualChild<T>(DependencyObject element, Predicate<T>? matches = null) where T : DependencyObject {
+        if (element is T child && (matches == null || matches(child))) return child;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+            if (FindVisualChild(VisualTreeHelper.GetChild(element, i), matches) is T found) return found;
+        return null;
+    }
+
+    void RefreshTagsForFile(FileEntry file) {
+        var tags = engine.GetTags(file.Path);
+        file.Tags = string.Join(", ", tags);
+        var filter = tagQuery.Text;
+        updatingTagChoices = true;
+        try {
+            tagQuery.ItemsSource = KnownTags();
+            tagQuery.Text = filter;
+        } finally { updatingTagChoices = false; }
+
+        if (!tags.Any(tag => tag.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)) && !string.IsNullOrWhiteSpace(filter))
+            results.Remove(file);
+        else if (ReferenceEquals(resultGrid?.SelectedItem, file)) refreshFilePreview?.Invoke();
+        status.Text = tags.Count == 0 ? $"Теги файла «{file.Name}» удалены." : $"Теги файла «{file.Name}» сохранены.";
     }
     void OpenSelected(bool folder) {
         if (resultGrid?.SelectedItem is not FileEntry f) return;
@@ -586,36 +876,68 @@ public class MainWindow : Window {
         actions.Children.Add(undo); tutorialTargets["undo"] = undo;
         actions.Children.Add(Button("Проверить незавершённую запись", () => { if (grid.SelectedItem is JournalEntry e) Work(() => { var message = engine.Reconcile(e); Dispatcher.Invoke(() => Alert(message)); }, ShowJournal); }));
         Column(grid, "Время", "Time", 150); Column(grid, "Результат", "State", 120); Column(grid, "Исходный путь", "Source", 300); Column(grid, "Новый путь", "Target", 300); Column(grid, "Причина ошибки", "Error", 250); Column(grid, "Отмена операции", "UndoOf", 200);
-        var entries = engine.Journal(); grid.ItemsSource = entries; page.Children.Add(grid);
-        status.Text = entries.Count == 0 ? "История пока пуста. После подтверждённого перемещения здесь появится запись." : $"Операций: {entries.Count}. Незавершённых: {entries.Count(e => e.State == "Намерение")}.";
-        ApplyPaletteAfterLayout(page);
-    }
-}
-
-public class TagEditorWindow : Window {
-    readonly TextBox input = new() { Height = 72, TextWrapping = TextWrapping.Wrap, AcceptsReturn = false, VerticalContentAlignment = VerticalAlignment.Top, Padding = new Thickness(9) };
-    public IReadOnlyList<string> Tags => input.Text.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-        .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-
-    public TagEditorWindow(string fileName, IEnumerable<string> tags, Color accent, Color background, Color surface, Color border, Color text, Color muted) {
-        Title = "Теги файла"; Width = 510; Height = 285; ResizeMode = ResizeMode.NoResize;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner; ShowInTaskbar = false;
-        Background = new SolidColorBrush(background); Foreground = new SolidColorBrush(text); FontFamily = new FontFamily("Segoe UI"); FontSize = 14;
-        var root = new DockPanel { Margin = new Thickness(28, 24, 28, 24) }; Content = root;
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        DockPanel.SetDock(actions, Dock.Bottom); root.Children.Add(actions);
-        Button MakeButton(string title, bool primary) {
-            var button = new Button { Content = title, Padding = new Thickness(18, 9, 18, 9), Margin = new Thickness(8, 0, 0, 0), Background = new SolidColorBrush(primary ? accent : surface), Foreground = new SolidColorBrush(primary ? Colors.White : text), BorderBrush = new SolidColorBrush(primary ? accent : border) };
-            actions.Children.Add(button); return button;
+        var entries = engine.Journal();
+        var dates = new WrapPanel();
+        Top(page, dates);
+        var start = DateField("Дата операции с"); var end = DateField("Дата операции по");
+        foreach (var (label, picker) in new[] { ("Дата с", start), ("Дата по", end) }) {
+            var field = new StackPanel();
+            field.Children.Add(new TextBlock { Text = label });
+            field.Children.Add(picker);
+            dates.Children.Add(field);
         }
-        var cancel = MakeButton("Отмена", false); cancel.Click += (_, _) => { DialogResult = false; Close(); };
-        var save = MakeButton("Сохранить", true); save.Click += (_, _) => { DialogResult = true; Close(); };
-        var body = new StackPanel(); root.Children.Add(body);
-        body.Children.Add(new TextBlock { Text = fileName, FontSize = 19, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(text) });
-        body.Children.Add(new TextBlock { Text = "Введите теги через запятую. Чтобы удалить все теги, очистите поле.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 12), Foreground = new SolidColorBrush(muted) });
-        input.Text = string.Join(", ", tags); input.Background = new SolidColorBrush(surface); input.Foreground = new SolidColorBrush(text); input.BorderBrush = new SolidColorBrush(border); input.CaretBrush = new SolidColorBrush(text);
-        body.Children.Add(input);
-        Loaded += (_, _) => { input.Focus(); input.CaretIndex = input.Text.Length; };
+        dates.Children.Add(Button("Сбросить даты", () => { start.SelectedDate = null; end.SelectedDate = null; }));
+        var view = new ListCollectionView(entries);
+        view.GroupDescriptions.Add(new PropertyGroupDescription("Time.Date"));
+        view.Filter = item => {
+            var day = ((JournalEntry)item).Time.Date;
+            return (!start.SelectedDate.HasValue || day >= start.SelectedDate.Value)
+                && (!end.SelectedDate.HasValue || day <= end.SelectedDate.Value);
+        };
+        var group = new GroupStyle();
+        var style = new Style(typeof(GroupItem));
+        var template = (ControlTemplate)XamlReader.Parse("""
+            <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="GroupItem">
+              <Expander Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGrid}}">
+                <Expander.Header>
+                  <StackPanel Orientation="Horizontal" Margin="4">
+                    <TextBlock Text="{Binding Name, StringFormat={}{0:dd.MM.yyyy}}" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding ItemCount, StringFormat={}  ({0})}"/>
+                  </StackPanel>
+                </Expander.Header>
+                <ItemsPresenter/>
+              </Expander>
+            </ControlTemplate>
+            """);
+        style.Setters.Add(new Setter(Control.TemplateProperty, template));
+        group.ContainerStyle = style;
+        grid.GroupStyle.Add(group);
+        var timeColumn = grid.Columns[0];
+        void SortTime(System.ComponentModel.ListSortDirection direction) {
+            using (view.DeferRefresh()) {
+                view.SortDescriptions.Clear();
+                view.SortDescriptions.Add(new System.ComponentModel.SortDescription("Time", direction));
+            }
+            timeColumn.SortDirection = direction;
+        }
+        grid.Sorting += (_, e) => {
+            if (e.Column != timeColumn) return;
+            e.Handled = true;
+            SortTime(timeColumn.SortDirection == System.ComponentModel.ListSortDirection.Descending
+                ? System.ComponentModel.ListSortDirection.Ascending : System.ComponentModel.ListSortDirection.Descending);
+        };
+        grid.ItemsSource = view; page.Children.Add(grid);
+        SortTime(System.ComponentModel.ListSortDirection.Descending);
+        void FilterDates() {
+            view.Refresh();
+            status.Text = start.SelectedDate > end.SelectedDate ? "Дата начала позже даты окончания."
+                : entries.Count == 0 ? "История пока пуста."
+                : $"Операций за период: {view.Count} из {entries.Count}. Незавершённых за период: {view.Cast<JournalEntry>().Count(e => e.State == "Намерение")}.";
+        }
+        start.SelectedDateChanged += (_, _) => FilterDates();
+        end.SelectedDateChanged += (_, _) => FilterDates();
+        FilterDates();
+        ApplyPaletteAfterLayout(page);
     }
 }
 
@@ -626,7 +948,7 @@ public class TutorialWindow : Window {
         ("Построить индекс", "Эта кнопка создаёт локальный список файлов. Сами файлы при этом не меняются."),
         ("Найти файл по имени", "Введите сюда часть имени — результаты отфильтруются сразу."),
         ("Выбрать файлы", "В этой таблице выберите один или несколько файлов для следующего действия."),
-        ("Добавить теги", "Выберите один файл и нажмите эту кнопку, чтобы добавить, изменить или удалить его теги."),
+        ("Добавить теги", "Нажмите ячейку в столбце «Теги». Введите теги через запятую и нажмите Enter. Чтобы удалить все теги, очистите ячейку."),
         ("Создать план сортировки", "Эта кнопка готовит план перемещений. До подтверждения файлы остаются на месте."),
         ("Переместить в безопасную зону", "Эта кнопка убирает выбранные файлы в обратимую безопасную зону."),
         ("Проверить план", "Здесь показаны точные исходные и целевые пути. Каждую строку можно пропустить."),
@@ -642,6 +964,7 @@ public class TutorialWindow : Window {
     int page;
 
     public TutorialWindow(Color accent, Color background, Color surface, Color border, Color text, Color muted, Action<int> showStep) {
+        Resources.Add(typeof(Button), UiTemplates.ButtonStyle());
         this.showStep = showStep;
         Title = "Обучение"; Width = 470; Height = 285; ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.Manual; ShowInTaskbar = false;
@@ -660,6 +983,7 @@ public class TutorialWindow : Window {
         actions.Children.Add(back); actions.Children.Add(next);
         var body = new StackPanel(); root.Children.Add(body);
         body.Children.Add(step); body.Children.Add(heading); body.Children.Add(description);
+        new ThemedWindowFrame(this).Apply(surface, border, text);
         RenderPage();
         Loaded += (_, _) => {
             if (Owner != null) { Left = Owner.Left + Owner.ActualWidth - ActualWidth - 35; Top = Owner.Top + 75; }

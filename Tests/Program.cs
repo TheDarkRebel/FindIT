@@ -23,12 +23,14 @@ File.WriteAllText(Path.Combine(area, "unknown.xyz"), "untouched");
 var excluded = Path.Combine(area, "excluded"); Directory.CreateDirectory(excluded); File.WriteAllText(Path.Combine(excluded, "secret.txt"), "secret"); e.AddExclusion(excluded);
 e.Scan(); Check(e.Index.Count == 21, "index excludes configured folder");
 Check(e.IndexUpdatedAt.HasValue && DateTime.Now - e.IndexUpdatedAt.Value < TimeSpan.FromMinutes(1), "index update time is recorded");
-Check(e.Search("DOCUMENT-", "txt").Count() == 20, "case insensitive name and type search");
+Check(e.Search("DOCUMENT-", " txt ").Count() == 20, "case insensitive name and trimmed type search");
 Check(!e.Search("document", from: DateTime.Today.AddDays(1)).Any(), "date filter");
 var taggedPath = Path.Combine(area, "document-0.txt"); e.SetTags(taggedPath, ["Учёба", "важное", "ВАЖНОЕ"]);
 Check(e.GetTags(taggedPath).Count == 2 && e.GetTags(taggedPath).Contains("Учёба"), "file tags are normalized");
 Check(new Engine(data).GetTags(taggedPath).Count == 2, "file tags persist across restart");
-Check(e.Search("", tag: "уч").Single().Path == taggedPath, "search by tag");
+Check(e.Search("", tag: " уч ").Single().Path == taggedPath, "search by trimmed tag");
+var unfiltered = e.Search(null, null, null, null, null).ToList();
+Check(unfiltered.Count == 21 && unfiltered.Any(file => file.Path == taggedPath), "Search safely handles null string arguments");
 var before = e.Index.ToDictionary(f => f.Path, f => Engine.Hash(f.Path));
 var plan = Recommendations.Build(e.Index, Path.Combine(area, "sorted")); e.CheckPlan(plan);
 Check(plan.Count == 20 && plan.All(r => r.Status == "Готово"), "known categories only");
@@ -50,7 +52,11 @@ Reject(() => e.ValidatePath(Path.Combine(excluded, "secret.txt")), "excluded sou
 Reject(() => e.ValidatePath(Path.Combine(root, "outside.txt")), "out of scope destination rejected");
 Reject(() => e.AddRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows)), "Windows directory rejected");
 e.Scan(); var safe = Recommendations.Build(e.Index.Take(1), Path.Combine(area, ".Файлопорядок-безопасная-зона"), true); e.Execute(safe, true); Check(File.Exists(safe[0].Target), "safe zone move"); e.Scan(); Check(e.Index.All(f => !f.Path.Contains(".Файлопорядок-безопасная-зона")), "safe zone excluded from scan");
-var safeEntry = e.Journal().First(j => j.Target == safe[0].Target); File.WriteAllText(safeEntry.Source, "new occupant"); var undoResult = e.Undo(safeEntry, true); Check(undoResult != "Выполнено" && File.ReadAllText(safeEntry.Source) == "new occupant", "undo never overwrites occupied original path");
+var safeEntry = e.Journal().First(j => j.Target == safe[0].Target);
+File.WriteAllText(safeEntry.Source, "new occupant");
+var undoResult = e.Undo(safeEntry, true);
+Check(undoResult != "Выполнено" && File.ReadAllText(safeEntry.Source) == "new occupant", "undo never overwrites occupied original path");
+Check(undoResult.Contains("исходный путь уже занят", StringComparison.OrdinalIgnoreCase), "Undo explains occupied original path clearly");
 // Use a separate source for content-change protection.
 var cpath = Path.Combine(area, "editable.txt"); File.WriteAllText(cpath, "old"); e.Scan(); var cplan = Recommendations.Build(e.Index.Where(f => f.Path == cpath), Path.Combine(area, "sorted")); e.Execute(cplan, true); var centry = e.Journal().First(j => j.Source == cpath); File.WriteAllText(centry.Target, "new"); Check(e.Undo(centry, true) != "Выполнено" && !File.Exists(cpath), "undo rejects altered contents");
 // Simulate a crash after a move but before recording its result.
