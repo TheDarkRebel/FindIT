@@ -39,6 +39,8 @@ public static class Program {
     }
 }
 public class MainWindow : Window {
+    const double CollapsedSidebarWidth = 52;
+    static readonly Thickness ExpandedSidebarPadding = new(14);
     sealed record Palette(string Name, Color Accent, Color Background, Color Alternate, Color Border, Color Surface, Color Text, Color Muted);
     readonly Engine engine;
     readonly ContentControl content = new();
@@ -47,11 +49,10 @@ public class MainWindow : Window {
     readonly TextBlock status = new() { Text = "", Margin = new Thickness(24, 12, 24, 12), TextWrapping = TextWrapping.Wrap };
     TextBlock? indexUpdateState;
     readonly StackPanel navigation = new();
-    readonly Border sidebar = new() { Padding = new Thickness(14), ClipToBounds = true };
-    readonly ColumnDefinition sidebarColumn = new() { Width = new GridLength(240), MinWidth = 220, MaxWidth = 360 };
+    readonly Border sidebar = new() { Padding = ExpandedSidebarPadding, ClipToBounds = true };
+    readonly ColumnDefinition sidebarColumn = new() { MaxWidth = 360 };
     readonly GridSplitter sidebarSplitter = Splitter("Изменить ширину меню");
-    readonly DockPanel sidebarBody = new() { MinWidth = 192 };
-    readonly TextBlock sidebarTitle = new() { Text = "Файлопорядок", FontSize = 20, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+    readonly DockPanel sidebarBody = new();
     readonly GeometryDrawing menuIcon = new(null, new Pen(Brushes.Black, 1), Geometry.Parse("M 0,0 L 10,0 M 0,4 L 10,4 M 0,8 L 10,8"));
     readonly Button menuToggle;
     readonly ThemedWindowFrame windowFrame;
@@ -63,7 +64,8 @@ public class MainWindow : Window {
     readonly CheckBox darkThemeToggle = new() { Content = "Тёмная тема", Margin = new Thickness(0, 0, 0, 10) };
     bool sidebarCollapsed;
     int sidebarTransition;
-    double sidebarWidth = 240;
+    readonly double minExpandedSidebarWidth;
+    double sidebarWidth;
     double previewWidth = 230;
     bool showFileContents;
     readonly Palette[] lightPalettes = [
@@ -154,19 +156,17 @@ public class MainWindow : Window {
 
         var sidebarLayout = new DockPanel();
         sidebar.Child = sidebarLayout;
-        var menuHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 24) };
         menuToggle = Button("", ToggleSidebar);
         menuToggle.Content = new Image { Source = new DrawingImage(menuIcon), Width = 10, Height = 10 };
         menuToggle.Width = menuToggle.Height = 32;
-        menuToggle.Margin = menuToggle.Padding = new Thickness(0);
+        menuToggle.Margin = new Thickness(0, 0, 0, 24);
+        menuToggle.Padding = new Thickness(0);
         menuToggle.Template = UiTemplates.ButtonTemplate(16);
         menuToggle.HorizontalContentAlignment = HorizontalAlignment.Center;
         menuToggle.VerticalContentAlignment = VerticalAlignment.Center;
         menuToggle.ToolTip = "Свернуть меню";
         AutomationProperties.SetName(menuToggle, "Свернуть меню");
-        menuHeader.Children.Add(menuToggle);
-        menuHeader.Children.Add(sidebarTitle);
-        Top(sidebarLayout, menuHeader);
+        Top(sidebarLayout, menuToggle);
         sidebarLayout.Children.Add(sidebarBody);
 
         navigation.Children.Add(NavigationButton("Рабочие папки", ShowFolders));
@@ -178,6 +178,13 @@ public class MainWindow : Window {
         sidebarBody.Children.Add(settings);
         sidebarBody.Children.Add(navigation);
         ConfigureSettings(settings);
+
+        sidebarBody.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        sidebarBody.MinWidth = Math.Ceiling(sidebarBody.DesiredSize.Width);
+        minExpandedSidebarWidth = sidebarBody.MinWidth + ExpandedSidebarPadding.Left + ExpandedSidebarPadding.Right;
+        sidebarColumn.MinWidth = minExpandedSidebarWidth;
+        sidebarWidth = minExpandedSidebarWidth + 12;
+        sidebarColumn.Width = new GridLength(sidebarWidth);
 
         content.Margin = new Thickness(24, 22, 24, 8);
         LayoutGrid.SetColumn(content, 2);
@@ -304,15 +311,15 @@ public class MainWindow : Window {
         sidebarCollapsed = !sidebarCollapsed;
         settingsPopup.IsOpen = false;
         var transition = ++sidebarTransition;
-        var target = sidebarCollapsed ? 52 : sidebarWidth;
-        var padding = new Thickness(sidebarCollapsed ? 10 : 14);
+        var target = sidebarCollapsed ? CollapsedSidebarWidth : Math.Max(sidebarWidth, minExpandedSidebarWidth);
+        var padding = sidebarCollapsed ? new Thickness(10) : ExpandedSidebarPadding;
         var opacity = sidebarCollapsed ? 0d : 1d;
         var label = sidebarCollapsed ? "Развернуть меню" : "Свернуть меню";
         menuToggle.ToolTip = label;
         AutomationProperties.SetName(menuToggle, label);
         sidebarSplitter.Visibility = Visibility.Collapsed;
-        sidebarColumn.MinWidth = 52;
-        sidebarTitle.Visibility = sidebarBody.Visibility = Visibility.Visible;
+        sidebarColumn.MinWidth = CollapsedSidebarWidth;
+        sidebarBody.Visibility = Visibility.Visible;
         sidebarBody.IsEnabled = !sidebarCollapsed;
 
         void Finish() {
@@ -320,12 +327,11 @@ public class MainWindow : Window {
             sidebarColumn.BeginAnimation(ColumnDefinition.WidthProperty, null);
             sidebar.BeginAnimation(Border.PaddingProperty, null);
             sidebarBody.BeginAnimation(OpacityProperty, null);
-            sidebarTitle.BeginAnimation(OpacityProperty, null);
             sidebarColumn.Width = new GridLength(target);
-            sidebarColumn.MinWidth = sidebarCollapsed ? 52 : 220;
+            sidebarColumn.MinWidth = sidebarCollapsed ? CollapsedSidebarWidth : minExpandedSidebarWidth;
             sidebar.Padding = padding;
-            sidebarTitle.Opacity = sidebarBody.Opacity = opacity;
-            sidebarTitle.Visibility = sidebarBody.Visibility = sidebarSplitter.Visibility =
+            sidebarBody.Opacity = opacity;
+            sidebarBody.Visibility = sidebarSplitter.Visibility =
                 sidebarCollapsed ? Visibility.Collapsed : Visibility.Visible;
         }
 
@@ -333,7 +339,6 @@ public class MainWindow : Window {
         var duration = TimeSpan.FromMilliseconds(240);
         sidebar.BeginAnimation(Border.PaddingProperty, new ThicknessAnimation(padding, duration));
         sidebarBody.BeginAnimation(OpacityProperty, new DoubleAnimation(opacity, duration));
-        sidebarTitle.BeginAnimation(OpacityProperty, new DoubleAnimation(opacity, duration));
         var width = new SidebarWidthAnimation { From = actualWidth, To = target, Duration = duration };
         width.Completed += (_, _) => Finish();
         sidebarColumn.BeginAnimation(ColumnDefinition.WidthProperty, width);
@@ -712,7 +717,7 @@ public class MainWindow : Window {
     void Preview(FileEntry f, StackPanel panel) {
         panel.Children.Add(new TextBlock { Text = f.Name, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
         var tagText = engine.GetTagText(f.Path);
-        panel.Children.Add(new TextBlock { Text = $"{f.Size:N0} байт\n{f.Modified.ToLocalTime():g}\nТеги: {(tagText == "" ? "нет" : tagText)}\n{f.Path}", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 18) });
+        panel.Children.Add(new TextBlock { Text = $"{f.Size:N0} байт\n{f.Modified.ToLocalTime():g} (локальное время)\nТеги: {(tagText == "" ? "нет" : tagText)}\n{f.Path}", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 18) });
         try {
             engine.ValidatePath(f.Path); if (!File.Exists(f.Path)) throw new IOException("Файл не найден. Обновите индекс.");
             if (new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif" }.Contains(f.Type) && f.Size <= 20_000_000) {

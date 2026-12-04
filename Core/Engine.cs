@@ -260,9 +260,21 @@ public class Engine {
         HasIndexSnapshot = true;
         IndexUpdatedAt = DateTime.Now;
     }
-    public IEnumerable<FileEntry> Search(string query, string type = "", DateTime? from = null, DateTime? to = null, string tag = "") {
+    public IEnumerable<FileEntry> Search(string? query, string? type = "", DateTime? from = null, DateTime? to = null, string? tag = "") {
+        query ??= "";
+        type = (type ?? "").Trim();
+        tag = (tag ?? "").Trim();
         if (from.HasValue && to.HasValue && from.Value.Date > to.Value.Date) throw new IOException("Дата начала не может быть позже даты окончания.");
-        return Index.Where(f => Settings.Roots.Any(r => Within(f.Path, r)) && !Settings.Exclusions.Any(r => Within(f.Path,r)) && !IsInSafeZone(f.Path) && f.Name.Contains(query, StringComparison.OrdinalIgnoreCase) && (type == "" || f.Type.Equals(type.StartsWith('.') ? type : "." + type, StringComparison.OrdinalIgnoreCase)) && (!from.HasValue || f.Modified.ToLocalTime().Date >= from.Value.Date) && (!to.HasValue || f.Modified.ToLocalTime().Date <= to.Value.Date) && (tag == "" || GetTags(f.Path).Any(t => t.Contains(tag, StringComparison.OrdinalIgnoreCase))));
+        var extension = type.Length == 0 || type.StartsWith('.') ? type : "." + type;
+        return Index.Where(f =>
+            Settings.Roots.Any(r => Within(f.Path, r))
+            && !Settings.Exclusions.Any(r => Within(f.Path, r))
+            && !IsInSafeZone(f.Path)
+            && f.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+            && (extension == "" || f.Type.Equals(extension, StringComparison.OrdinalIgnoreCase))
+            && (!from.HasValue || f.Modified.ToLocalTime().Date >= from.Value.Date)
+            && (!to.HasValue || f.Modified.ToLocalTime().Date <= to.Value.Date)
+            && (tag == "" || GetTags(f.Path).Any(t => t.Contains(tag, StringComparison.OrdinalIgnoreCase))));
     }
     public List<PlanRow> BuildSortPlan(IReadOnlyList<FileEntry> files, string destination) {
         var rows = Recommendations.BuildForDisplay(files, destination);
@@ -342,6 +354,10 @@ public class Engine {
         if (Journal().Any(e => e.State == "Намерение")) throw new IOException("Сначала проверьте незавершённые операции.");
         var f = new FileInfo(entry.Target);
         if (!f.Exists) throw new IOException("Файл отсутствует в новом расположении.");
+        try { ValidatePath(entry.Source); }
+        catch (Exception ex) { return ex.Message; }
+        if (File.Exists(entry.Source) || Directory.Exists(entry.Source))
+            return "Нельзя отменить: исходный путь уже занят. Уберите или переименуйте существующий файл по исходному пути.";
         var row = new PlanRow { Source = entry.Target, Target = entry.Source, Size = f.Length, Modified = f.LastWriteTimeUtc };
         Move(row, entry.Id, entry.Hash); return row.Status;
     }
