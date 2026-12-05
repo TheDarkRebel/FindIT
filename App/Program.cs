@@ -172,7 +172,7 @@ public class MainWindow : Window {
     }
     void ShowTutorialStep(int index) {
         ClearTutorialHighlight();
-        var keys = new[] { "add-root", "exclude", "scan", "query", "results", "tags", "sort", "safe", "plan-grid", "confirm", "undo" };
+        var keys = new[] { "add-root", "exclude", "scan", "query", "results", "results", "sort", "results", "plan-grid", "confirm", "undo" };
         if (index <= 2) ShowFolders();
         else if (index <= 7) ShowSearch();
         else if (index <= 9) ShowPlan();
@@ -379,10 +379,8 @@ public class MainWindow : Window {
         ScheduleIndexRefresh(TimeSpan.FromSeconds(1));
         UpdateIndexStateText();
     }
-
-    // Строка обновления состояния индексации была вырезана в связи со своей бесполезностью
     void UpdateIndexStateText() {
-        /*if (indexUpdateState == null) return;
+        if (indexUpdateState == null) return;
         if (indexRefreshing) { indexUpdateState.Text = "Индексы обновляются…"; return; }
         if (!engine.IndexUpdatedAt.HasValue) { indexUpdateState.Text = "Последнее обновление индексов: ещё не выполнялось"; return; }
         var elapsed = DateTime.Now - engine.IndexUpdatedAt.Value;
@@ -392,9 +390,7 @@ public class MainWindow : Window {
         else if (elapsed < TimeSpan.FromHours(1)) { var n = Math.Max(1, (int)elapsed.TotalMinutes); ago = $"{n} {RussianForm(n, "минуту", "минуты", "минут")} назад"; }
         else if (elapsed < TimeSpan.FromDays(1)) { var n = Math.Max(1, (int)elapsed.TotalHours); ago = $"{n} {RussianForm(n, "час", "часа", "часов")} назад"; }
         else ago = engine.IndexUpdatedAt.Value.ToString("dd.MM.yyyy в HH:mm");
-        indexUpdateState.Text = "Последнее обновление индексов: " + ago;*/
-
-        return;
+        indexUpdateState.Text = "Последнее обновление индексов: " + ago;
     }
     static string RussianForm(int number, string one, string few, string many) {
         var lastTwo = number % 100; if (lastTwo is >= 11 and <= 14) return many;
@@ -462,15 +458,12 @@ public class MainWindow : Window {
         fileActions.Children.Add(Button("Сбросить фильтры", () => { query.Clear(); type.Clear(); tagQuery.SelectedIndex = -1; tagQuery.Text = ""; from.SelectedDate = null; to.SelectedDate = null; RefreshSearch(); }));
         var sort = Button("Сортировать выбранное", () => BuildPlan(false), true);
         fileActions.Children.Add(sort); tutorialTargets["sort"] = sort;
-        var safe = Button("В безопасную зону", () => BuildPlan(true));
-        fileActions.Children.Add(safe); tutorialTargets["safe"] = safe;
-        fileActions.Children.Add(Button("Открыть файл", () => OpenSelected(false))); fileActions.Children.Add(Button("Показать в папке", () => OpenSelected(true)));
-        var tags = Button("Теги файла", EditSelectedTags); fileActions.Children.Add(tags); tutorialTargets["tags"] = tags;
         var updateGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
         indexUpdateState = new TextBlock { Tag = "Muted", Foreground = new SolidColorBrush(CurrentPalette.Muted), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 8) };
         updateGroup.Children.Add(indexUpdateState); System.Windows.Controls.Grid.SetColumn(updateGroup, 1); actions.Children.Add(updateGroup); UpdateIndexStateText();
         var layout = new System.Windows.Controls.Grid(); layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(260) }); page.Children.Add(layout);
         resultGrid = Grid(true); Column(resultGrid, "Имя", "Name", 200); Column(resultGrid, "Тип", "Type", 60); AddTagsColumn(resultGrid); Column(resultGrid, "Байт", "Size", 80); Column(resultGrid, "Изменён (UTC)", "Modified", 150); Column(resultGrid, "Путь", "Path", 380);
+        AddFileContextMenu(resultGrid);
         tutorialTargets["results"] = resultGrid;
         layout.Children.Add(resultGrid);
         var preview = new StackPanel { Margin = new Thickness(18, 0, 0, 0) }; searchPreview = preview; var scroll = new ScrollViewer { Content = preview, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; System.Windows.Controls.Grid.SetColumn(scroll, 1); layout.Children.Add(scroll);
@@ -570,8 +563,32 @@ public class MainWindow : Window {
         return null;
     }
 
-    void EditSelectedTags() {
-        if (resultGrid?.SelectedItems.Count != 1 || resultGrid.SelectedItem is not FileEntry file) { Alert("Выберите один файл, которому нужно изменить теги."); return; }
+    void AddFileContextMenu(DataGrid grid) {
+        var menu = new ContextMenu();
+        FileEntry? target = null;
+        List<FileEntry> targets = [];
+        menu.Opened += (_, _) => {
+            target = (menu.PlacementTarget as DataGridRow)?.Item as FileEntry;
+            if (target == null) { menu.IsOpen = false; return; }
+            if (!grid.SelectedItems.Contains(target)) grid.SelectedItem = target;
+            targets = grid.SelectedItems.Contains(target)
+                ? grid.SelectedItems.Cast<FileEntry>().ToList() : [target];
+        };
+        void AddItem(string title, Action<FileEntry> action) {
+            var item = new MenuItem { Header = title };
+            item.Click += (_, _) => { if (target != null) action(target); };
+            menu.Items.Add(item);
+        }
+        AddItem("В безопасную зону", _ => BuildPlan(true, targets));
+        AddItem("Открыть файл", file => OpenFile(file, false));
+        AddItem("Показать в папке", file => OpenFile(file, true));
+        AddItem("Теги файла", EditFileTags);
+        var style = new Style(typeof(DataGridRow), grid.RowStyle);
+        style.Setters.Add(new Setter(FrameworkElement.ContextMenuProperty, menu));
+        grid.RowStyle = style;
+    }
+
+    void EditFileTags(FileEntry file) {
         var palette = CurrentPalette;
         var dialog = new TagEditorWindow(file.Name, engine.GetTags(file.Path), KnownTags(), palette.Accent, palette.Background, palette.Surface, palette.Border, palette.Text, palette.Muted) { Owner = this };
         if (dialog.ShowDialog() != true) return;
@@ -596,14 +613,13 @@ public class MainWindow : Window {
         }
         status.Text = engine.GetTags(file.Path).Count == 0 ? $"Теги файла «{file.Name}» удалены." : $"Теги файла «{file.Name}» сохранены.";
     }
-    void OpenSelected(bool folder) {
-        if (resultGrid?.SelectedItem is not FileEntry f) return;
+    void OpenFile(FileEntry f, bool folder) {
         engine.ValidatePath(f.Path); if (!File.Exists(f.Path)) { Alert("Файл отсутствует."); return; }
         if (folder) Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{f.Path}\"") { UseShellExecute = true });
         else if (Confirm("Открыть файл во внешнем приложении?\n\n" + f.Path)) Process.Start(new ProcessStartInfo(f.Path) { UseShellExecute = true });
     }
-    void BuildPlan(bool safe) {
-        var selected = resultGrid?.SelectedItems.Cast<FileEntry>().ToList() ?? [];
+    void BuildPlan(bool safe, List<FileEntry>? selected = null) {
+        selected ??= resultGrid?.SelectedItems.Cast<FileEntry>().ToList() ?? [];
         if (selected.Count == 0) { Alert("Сначала выберите файлы. Ctrl+A в таблице выбирает все результаты."); return; }
         string? destination = safe ? null : ChooseFolder("Куда сортировать? Выберите папку внутри рабочей области");
         if (!safe && destination == null) return;
@@ -770,9 +786,9 @@ public class TutorialWindow : Window {
         ("Перейти к поиску", "Откройте поиск по рабочим папкам. Индекс обновляется автоматически."),
         ("Найти файл по имени", "Введите сюда часть имени — результаты отфильтруются сразу."),
         ("Выбрать файлы", "В этой таблице выберите один или несколько файлов для следующего действия."),
-        ("Добавить теги", "Выберите один файл и нажмите эту кнопку, чтобы добавить, изменить или удалить его теги."),
+        ("Добавить теги", "Нажмите правой кнопкой на файл и выберите «Теги файла»."),
         ("Создать план сортировки", "Эта кнопка готовит план перемещений. До подтверждения файлы остаются на месте."),
-        ("Переместить в безопасную зону", "Эта кнопка убирает выбранные файлы в обратимую безопасную зону."),
+        ("Переместить в безопасную зону", "Нажмите правой кнопкой на выбранный файл и выберите «В безопасную зону». Проверьте и подтвердите план перемещения."),
         ("Проверить план", "Здесь показаны точные исходные и целевые пути. Каждую строку можно пропустить."),
         ("Подтвердить перемещение", "Только эта кнопка применяет проверенный план и начинает перемещение."),
         ("Отменить перемещение", "Выберите запись в журнале и нажмите эту кнопку, чтобы вернуть файл.")
