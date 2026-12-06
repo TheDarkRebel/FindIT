@@ -39,6 +39,10 @@ public static class Program {
     }
 }
 public class MainWindow : Window {
+    const string FoldersTitle = "Рабочие папки";
+    const string SearchTitle = "Поиск файлов";
+    const string PlanTitle = "План сортировки";
+    const string JournalTitle = "Журнал и отмена";
     const double CollapsedSidebarWidth = 52;
     static readonly Thickness ExpandedSidebarPadding = new(14);
     sealed record Palette(string Name, Color Accent, Color Background, Color Alternate, Color Border, Color Surface, Color Text, Color Muted);
@@ -167,10 +171,10 @@ public class MainWindow : Window {
         Top(sidebarLayout, menuToggle);
         sidebarLayout.Children.Add(sidebarBody);
 
-        navigation.Children.Add(NavigationButton("Рабочие папки", ShowFolders));
-        navigation.Children.Add(NavigationButton("Поиск файлов", ShowSearch));
-        navigation.Children.Add(NavigationButton("План сортировки", ShowPlan));
-        navigation.Children.Add(NavigationButton("Журнал и отмена", ShowJournal));
+        navigation.Children.Add(NavigationButton(FoldersTitle, ShowFolders));
+        navigation.Children.Add(NavigationButton(SearchTitle, ShowSearch));
+        navigation.Children.Add(NavigationButton(PlanTitle, ShowPlan));
+        navigation.Children.Add(NavigationButton(JournalTitle, ShowJournal));
         var settings = NavigationButton("⚙  Настройки", () => settingsPopup.IsOpen = !settingsPopup.IsOpen);
         DockPanel.SetDock(settings, Dock.Bottom);
         sidebarBody.Children.Add(settings);
@@ -537,12 +541,15 @@ public class MainWindow : Window {
         var lastTwo = number % 100; if (lastTwo is >= 11 and <= 14) return many;
         return (number % 10) switch { 1 => one, 2 or 3 or 4 => few, _ => many };
     }
-    DockPanel Page(string title, string subtitle) {
+    DockPanel Page(string title) {
         refreshFilePreview = null;
-        var page = new DockPanel { Background = new SolidColorBrush(CurrentPalette.Background) }; var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 20) };
-        heading.Children.Add(new TextBlock { Text = title, Tag = "Accent", FontSize = 30, FontWeight = FontWeights.SemiBold, Foreground = HeadingAccent() });
-        if (!string.IsNullOrWhiteSpace(subtitle)) heading.Children.Add(new TextBlock { Text = subtitle, Tag = "Muted", Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(CurrentPalette.Muted) });
-        DockPanel.SetDock(heading, Dock.Top); page.Children.Add(heading); content.Content = page; return page;
+        var page = new DockPanel { Background = new SolidColorBrush(CurrentPalette.Background) };
+        Top(page, new TextBlock {
+            Text = title, Tag = "Accent", FontSize = 30, FontWeight = FontWeights.SemiBold,
+            Foreground = HeadingAccent(), Margin = new Thickness(0, 0, 0, 20)
+        });
+        content.Content = page;
+        return page;
     }
     new static void Top(DockPanel p, UIElement c) { DockPanel.SetDock(c, Dock.Top); p.Children.Add(c); }
     string? ChooseFolder(string title) { var dialog = new OpenFolderDialog { Title = title }; return dialog.ShowDialog(this) == true ? dialog.FolderName : null; }
@@ -551,7 +558,7 @@ public class MainWindow : Window {
     void ShowFolders() {
         currentView = "folders";
         tutorialTargets.Clear();
-        var page = Page("Начнём с ваших папок", "Выберите область поиска. Системные папки и ссылки пропускаются; файлы при индексации не меняются.");
+        var page = Page(FoldersTitle);
         var body = new StackPanel(); page.Children.Add(body);
         var actions = new WrapPanel(); body.Children.Add(actions);
         var roots = new ListBox { Height = 155, ItemsSource = engine.Settings.Roots, Margin = new Thickness(0, 10, 0, 16) };
@@ -583,7 +590,7 @@ public class MainWindow : Window {
     void ShowSearch() {
         currentView = "search";
         tutorialTargets.Clear();
-        var page = Page("Найдите нужное", "Щёлкните правой кнопкой по файлу, чтобы открыть меню. Ctrl и Shift позволяют выбрать несколько файлов.");
+        var page = Page(SearchTitle);
         var filters = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
         var textPadding = new Thickness(9, 4, 9, 4);
         query = new TextBox { Width = 270, ToolTip = "Часть имени файла", Margin = new Thickness(0, 0, 10, 0), Padding = textPadding, VerticalContentAlignment = VerticalAlignment.Center };
@@ -843,7 +850,7 @@ public class MainWindow : Window {
     void ShowPlan() {
         currentView = "plan";
         tutorialTargets.Clear();
-        var page = Page("Сначала план — затем порядок", "Проверьте полные пути. Измените участие строки или дважды нажмите на целевой путь, чтобы исправить предложение.");
+        var page = Page(PlanTitle);
         var actions = new WrapPanel(); Top(page, actions);
         actions.Children.Add(Button("Отказаться и вернуться к поиску", () => { plan.Clear(); ShowSearch(); status.Text = "План сброшен. Файлы не перемещались."; }));
         actions.Children.Add(Button("Проверить план", () => { CommitPlan(); engine.CheckPlan(plan); planGrid?.Items.Refresh(); }));
@@ -876,7 +883,7 @@ public class MainWindow : Window {
     void ShowJournal() {
         currentView = "journal";
         tutorialTargets.Clear();
-        var page = Page("История под контролем", "");
+        var page = Page(JournalTitle);
         var grid = Grid(); var actions = new WrapPanel(); Top(page, actions);
         var undo = Button("Отменить выбранное перемещение", () => {
             if (grid.SelectedItem is not JournalEntry e) return;
