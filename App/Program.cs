@@ -47,7 +47,6 @@ public class MainWindow : Window {
     readonly System.Windows.Controls.Grid rootLayer = new();
     readonly Canvas tutorialOverlay = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
     readonly TextBlock status = new() { Text = "", Margin = new Thickness(24, 12, 24, 12), TextWrapping = TextWrapping.Wrap };
-    TextBlock? indexUpdateState;
     readonly StackPanel navigation = new();
     readonly Border sidebar = new() { Padding = ExpandedSidebarPadding, ClipToBounds = true };
     readonly ColumnDefinition sidebarColumn = new() { MaxWidth = 360 };
@@ -105,7 +104,6 @@ public class MainWindow : Window {
     TutorialWindow? activeTutorial;
     readonly List<FileSystemWatcher> indexWatchers = [];
     readonly DispatcherTimer indexDebounceTimer = new() { Interval = TimeSpan.FromSeconds(3) };
-    readonly DispatcherTimer indexAgeTimer = new() { Interval = TimeSpan.FromSeconds(30) };
     string currentView = "folders";
     bool darkTheme;
     bool indexRefreshing;
@@ -191,21 +189,18 @@ public class MainWindow : Window {
         layout.Children.Add(content);
         windowFrame = new ThemedWindowFrame(this);
         Closing += (_, e) => { if (busy) { e.Cancel = true; status.Text = "Дождитесь завершения текущей операции."; } };
-        Closed += (_, _) => { indexDebounceTimer.Stop(); indexAgeTimer.Stop(); DisposeIndexWatchers(); };
+        Closed += (_, _) => { indexDebounceTimer.Stop(); DisposeIndexWatchers(); };
         indexDebounceTimer.Tick += (_, _) => {
             indexDebounceTimer.Stop();
             if (busy || activeTutorial != null) { indexDebounceTimer.Start(); return; }
-            RefreshIndex(false, true);
+            RefreshIndex();
         };
-        indexAgeTimer.Tick += (_, _) => UpdateIndexStateText();
-        indexAgeTimer.Start();
         ShowFolders();
         ApplyPalette();
         Loaded += (_, _) => {
             ApplyPalette();
             if (!engine.Settings.TutorialCompleted) ShowTutorial(true);
             RebuildIndexWatchers();
-            UpdateIndexStateText();
             if (engine.Settings.Roots.Count > 0) ScheduleIndexRefresh(TimeSpan.FromSeconds(1));
         };
         if (engine.Journal().Any(e => e.State == "Намерение")) status.Text = "В журнале есть незавершённые операции. Откройте журнал и проверьте их.";
@@ -232,16 +227,12 @@ public class MainWindow : Window {
     }
     void ShowTutorialStep(int index) {
         ClearTutorialHighlight();
-        var keys = new[] { "add-root", "exclude", "scan", "query", "results", "tags", "sort", "safe", "plan-grid", "confirm", "undo" };
+        var keys = new[] { "add-root", "exclude", "open-search", "query", "results", "results", "sort", "results", "plan-grid", "confirm", "undo" };
         if (index <= 2) ShowFolders();
         else if (index <= 7) ShowSearch();
         else if (index <= 9) ShowPlan();
         else ShowJournal();
         if (!tutorialTargets.TryGetValue(keys[index], out var target)) return;
-        if (keys[index] == "tags" && target is DataGrid grid) {
-            UpdateLayout();
-            target = FindVisualChild<DataGridColumnHeader>(grid, header => Equals(header.Column?.Header, "Теги")) ?? target;
-        }
         tutorialHighlight = target;
         target.BringIntoView();
         UpdateLayout();
@@ -485,28 +476,18 @@ public class MainWindow : Window {
         catch (Exception ex) { Alert(ex.Message); status.Text = ex.Message; }
         finally { busy = false; content.IsEnabled = true; navigation.IsEnabled = true; }
     }
-    async void RefreshIndex(bool goToSearch, bool automatic) {
-        if (indexRefreshing) { if (automatic) ScheduleIndexRefresh(); else status.Text = "Индекс уже обновляется."; return; }
-        if (busy) { if (automatic) ScheduleIndexRefresh(); return; }
-        var lockInterface = !automatic;
+    async void RefreshIndex() {
+        if (busy || indexRefreshing) { ScheduleIndexRefresh(); return; }
         indexRefreshing = true;
-        if (lockInterface) { busy = true; content.IsEnabled = false; navigation.IsEnabled = false; }
-        if (indexUpdateState != null) indexUpdateState.Text = "Индексы обновляются…";
-        if (!automatic) status.Text = "Обновляем индекс…";
         try {
             await Task.Run(engine.Scan);
-            if (goToSearch) ShowSearch();
-            else if (currentView == "search") RefreshSearch();
+            if (currentView == "search") RefreshSearch();
             var fileCount = $"{engine.Index.Count} {RussianForm(engine.Index.Count, "файл", "файла", "файлов")}";
-            status.Text = automatic
-                ? $"Индекс обновлён автоматически: {fileCount}."
-                : $"Индекс обновлён: {fileCount}. Пропущено: {engine.ScanWarnings.Count}.";
+            status.Text = $"Индекс обновлён автоматически: {fileCount}.";
         } catch (Exception ex) {
             Alert(ex.Message); status.Text = "Не удалось обновить индекс: " + ex.Message;
         } finally {
             indexRefreshing = false;
-            if (lockInterface) { busy = false; content.IsEnabled = true; navigation.IsEnabled = true; }
-            UpdateIndexStateText();
         }
     }
     void ScheduleIndexRefresh(TimeSpan? delay = null) {
@@ -551,20 +532,6 @@ public class MainWindow : Window {
     void ScopeChanged() {
         RebuildIndexWatchers();
         ScheduleIndexRefresh(TimeSpan.FromSeconds(1));
-        UpdateIndexStateText();
-    }
-    void UpdateIndexStateText() {
-        if (indexUpdateState == null) return;
-        if (indexRefreshing) { indexUpdateState.Text = "Индексы обновляются…"; return; }
-        if (!engine.IndexUpdatedAt.HasValue) { indexUpdateState.Text = "Последнее обновление индексов: ещё не выполнялось"; return; }
-        var elapsed = DateTime.Now - engine.IndexUpdatedAt.Value;
-        if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
-        string ago;
-        if (elapsed < TimeSpan.FromMinutes(1)) ago = "только что";
-        else if (elapsed < TimeSpan.FromHours(1)) { var n = Math.Max(1, (int)elapsed.TotalMinutes); ago = $"{n} {RussianForm(n, "минуту", "минуты", "минут")} назад"; }
-        else if (elapsed < TimeSpan.FromDays(1)) { var n = Math.Max(1, (int)elapsed.TotalHours); ago = $"{n} {RussianForm(n, "час", "часа", "часов")} назад"; }
-        else ago = engine.IndexUpdatedAt.Value.ToString("dd.MM.yyyy в HH:mm");
-        indexUpdateState.Text = "Последнее обновление индексов: " + ago;
     }
     static string RussianForm(int number, string one, string few, string many) {
         var lastTwo = number % 100; if (lastTwo is >= 11 and <= 14) return many;
@@ -598,8 +565,8 @@ public class MainWindow : Window {
         var exclude = Button("+ Исключить папку", () => { var p = ChooseFolder("Исключить из обработки"); if (p != null) { engine.AddExclusion(p); ScopeChanged(); ShowFolders(); } });
         excludes.Children.Add(exclude); tutorialTargets["exclude"] = exclude;
         excludes.Children.Add(Button("Убрать исключение", () => { if (excluded.SelectedItem is string p) { engine.Settings.Exclusions.Remove(p); engine.SaveSettings(); ScopeChanged(); ShowFolders(); } }));
-        var scan = Button("Построить индекс и перейти к поиску", () => RefreshIndex(true, false), true);
-        body.Children.Add(scan); tutorialTargets["scan"] = scan;
+        var openSearch = Button("Перейти к поиску", ShowSearch, true);
+        body.Children.Add(openSearch); tutorialTargets["open-search"] = openSearch;
         body.Children.Add(Button("Показать пропущенные пути", () => Alert(engine.ScanWarnings.Count == 0 ? "Пропущенных путей нет." : $"Всего пропущено: {engine.ScanWarnings.Count}. Показаны первые {Math.Min(50, engine.ScanWarnings.Count)} (предел — 50).\n\n{string.Join("\n", engine.ScanWarnings.Take(50))}")));
         ApplyPaletteAfterLayout(page);
     }
@@ -616,30 +583,32 @@ public class MainWindow : Window {
     void ShowSearch() {
         currentView = "search";
         tutorialTargets.Clear();
-        var page = Page("Найдите нужное", "Поиск по локальному индексу. Ctrl и Shift позволяют выбрать несколько файлов.");
+        var page = Page("Найдите нужное", "Щёлкните правой кнопкой по файлу, чтобы открыть меню. Ctrl и Shift позволяют выбрать несколько файлов.");
         var filters = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
-        query = new TextBox { Width = 270, ToolTip = "Часть имени файла", Margin = new Thickness(0, 0, 10, 0) };
+        var textPadding = new Thickness(9, 4, 9, 4);
+        query = new TextBox { Width = 270, ToolTip = "Часть имени файла", Margin = new Thickness(0, 0, 10, 0), Padding = textPadding, VerticalContentAlignment = VerticalAlignment.Center };
         tutorialTargets["query"] = query;
-        type = new TextBox { Width = 90, ToolTip = "Расширение, например pdf", Margin = new Thickness(0, 0, 10, 0) };
-        tagQuery = new ComboBox { Width = 145, MinHeight = 42, IsEditable = true, IsTextSearchEnabled = false,
+        type = new TextBox { Width = 90, ToolTip = "Расширение, например pdf", Margin = new Thickness(0, 0, 10, 0), Padding = textPadding, VerticalContentAlignment = VerticalAlignment.Center };
+        tagQuery = new ComboBox { Width = 145, IsEditable = true, IsTextSearchEnabled = false,
             Template = tagInputTemplate, ItemContainerStyle = tagItemStyle,
             ItemsSource = KnownTags(), ToolTip = "Выберите тег или введите часть названия", Margin = new Thickness(0, 0, 10, 0) };
         from = DateField("Изменён с"); to = DateField("Изменён по");
-        foreach (var pair in new (string, FrameworkElement)[] { ("Часть имени", query), ("Тип", type), ("Тег", tagQuery), ("Дата с", from), ("Дата по", to) }) { var s = new StackPanel(); s.Children.Add(new TextBlock { Text = pair.Item1, Margin = new Thickness(0,0,0,5) }); s.Children.Add(pair.Item2); filters.Children.Add(s); }
+        const double filterHeight = 44;
+        foreach (var (label, field) in new (string, FrameworkElement)[] {
+            ("Часть имени", query), ("Тип", type), ("Тег", tagQuery), ("Дата с", from), ("Дата по", to)
+        }) {
+            var group = new StackPanel();
+            group.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 0, 0, 5) });
+            field.Height = filterHeight;
+            group.Children.Add(field);
+            filters.Children.Add(group);
+        }
         Top(page, filters);
-        var actions = new DockPanel();
-        Top(page, actions);
-        var fileActions = new WrapPanel(); Top(actions, fileActions);
+        var fileActions = new WrapPanel();
+        Top(page, fileActions);
         fileActions.Children.Add(Button("Сбросить фильтры", () => { query.Clear(); type.Clear(); tagQuery.SelectedIndex = -1; tagQuery.Text = ""; from.SelectedDate = null; to.SelectedDate = null; RefreshSearch(); }));
         var sort = Button("Сортировать выбранное", () => BuildPlan(false), true);
         fileActions.Children.Add(sort); tutorialTargets["sort"] = sort;
-        var safe = Button("В безопасную зону", () => BuildPlan(true));
-        fileActions.Children.Add(safe); tutorialTargets["safe"] = safe;
-        fileActions.Children.Add(Button("Открыть файл", () => OpenSelected(false))); fileActions.Children.Add(Button("Показать в папке", () => OpenSelected(true)));
-        var updateGroup = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        updateGroup.Children.Add(Button("Обновить", () => RefreshIndex(false, false)));
-        indexUpdateState = new TextBlock { Tag = "Muted", Foreground = new SolidColorBrush(CurrentPalette.Muted), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 8) };
-        updateGroup.Children.Add(indexUpdateState); actions.Children.Add(updateGroup); UpdateIndexStateText();
 
         var showPreview = new CheckBox {
             Content = "Показывать содержимое файла", IsChecked = showFileContents,
@@ -657,8 +626,8 @@ public class MainWindow : Window {
         resultGrid = grid;
         Column(grid, "Имя", "Name", 200); Column(grid, "Тип", "Type", 60); AddTagsColumn(grid);
         Column(grid, "Байт", "Size", 80); Column(grid, "Изменён (UTC)", "Modified", 150); Column(grid, "Путь", "Path", 380);
+        AddFileContextMenu(grid);
         tutorialTargets["results"] = grid;
-        tutorialTargets["tags"] = grid;
         layout.Children.Add(grid);
 
         var preview = new StackPanel { Margin = new Thickness(12, 0, 0, 0) };
@@ -719,7 +688,7 @@ public class MainWindow : Window {
         var tagText = engine.GetTagText(f.Path);
         panel.Children.Add(new TextBlock { Text = $"{f.Size:N0} байт\n{f.Modified.ToLocalTime():g} (локальное время)\nТеги: {(tagText == "" ? "нет" : tagText)}\n{f.Path}", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 18) });
         try {
-            engine.ValidatePath(f.Path); if (!File.Exists(f.Path)) throw new IOException("Файл не найден. Обновите индекс.");
+            engine.ValidatePath(f.Path); if (!File.Exists(f.Path)) throw new IOException("Файл не найден.");
             if (new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif" }.Contains(f.Type) && f.Size <= 20_000_000) {
                 var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.DecodePixelWidth = 450; image.UriSource = new Uri(f.Path); image.EndInit(); image.Freeze(); panel.Children.Add(new Image { Source = image, MaxHeight = 300 });
             } else if (new[] { ".txt", ".md", ".csv", ".json", ".log" }.Contains(f.Type)) {
@@ -762,7 +731,7 @@ public class MainWindow : Window {
         grid.PreparingCellForEdit += (_, e) => {
             if (e.Column != column || e.Row.Item is not FileEntry file) return;
             e.EditingElement.ApplyTemplate();
-            editor = FindVisualChild<ComboBox>(e.EditingElement);
+            editor = FindTagEditor(e.EditingElement);
             if (editor == null) return;
             editor.Template = tagInputTemplate;
             editor.ItemContainerStyle = tagItemStyle;
@@ -787,11 +756,53 @@ public class MainWindow : Window {
         };
     }
 
-    static T? FindVisualChild<T>(DependencyObject element, Predicate<T>? matches = null) where T : DependencyObject {
-        if (element is T child && (matches == null || matches(child))) return child;
+    static ComboBox? FindTagEditor(DependencyObject element) {
+        if (element is ComboBox combo) return combo;
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
-            if (FindVisualChild(VisualTreeHelper.GetChild(element, i), matches) is T found) return found;
+            if (FindTagEditor(VisualTreeHelper.GetChild(element, i)) is ComboBox found) return found;
         return null;
+    }
+
+    void AddFileContextMenu(DataGrid grid) {
+        var menu = new ContextMenu { Template = UiTemplates.FileMenuTemplate() };
+        var itemStyle = UiTemplates.FileMenuItemStyle();
+        FileEntry? target = null;
+        List<FileEntry> selected = [];
+        menu.Opened += (_, _) => {
+            target = (menu.PlacementTarget as DataGridRow)?.Item as FileEntry;
+            if (target == null) { menu.IsOpen = false; return; }
+            if (!grid.SelectedItems.Contains(target)) grid.SelectedItem = target;
+            selected = grid.SelectedItems.Cast<FileEntry>().ToList();
+            foreach (var key in new[] { "PaletteSurface", "PaletteBorder", "PaletteText", "PaletteAccent" })
+                menu.Resources[key] = Resources[key];
+        };
+
+        void AddItem(string title, Action<FileEntry> action) {
+            var item = new MenuItem { Header = title, Style = itemStyle };
+            item.Click += (_, _) => {
+                if (target == null) return;
+                try { action(target); }
+                catch (Exception ex) { Alert(ex.Message); }
+            };
+            menu.Items.Add(item);
+        }
+
+        AddItem("В безопасную зону", _ => BuildPlan(true, selected));
+        AddItem("Открыть файл", file => OpenFile(file, false));
+        AddItem("Показать в папке", file => OpenFile(file, true));
+        AddItem("Теги файла", EditFileTags);
+        var rowStyle = new Style(typeof(DataGridRow), grid.RowStyle);
+        rowStyle.Setters.Add(new Setter(FrameworkElement.ContextMenuProperty, menu));
+        grid.RowStyle = rowStyle;
+    }
+
+    void EditFileTags(FileEntry file) {
+        var palette = CurrentPalette;
+        var dialog = new TagEditorWindow(file.Name, engine.GetTags(file.Path), KnownTags(), palette.Accent,
+            palette.Background, palette.Surface, palette.Border, palette.Text, palette.Muted) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        engine.SetTags(file.Path, dialog.Tags);
+        RefreshTagsForFile(file);
     }
 
     void RefreshTagsForFile(FileEntry file) {
@@ -809,14 +820,13 @@ public class MainWindow : Window {
         else if (ReferenceEquals(resultGrid?.SelectedItem, file)) refreshFilePreview?.Invoke();
         status.Text = tags.Count == 0 ? $"Теги файла «{file.Name}» удалены." : $"Теги файла «{file.Name}» сохранены.";
     }
-    void OpenSelected(bool folder) {
-        if (resultGrid?.SelectedItem is not FileEntry f) return;
-        engine.ValidatePath(f.Path); if (!File.Exists(f.Path)) { Alert("Файл отсутствует. Обновите индекс."); return; }
+    void OpenFile(FileEntry f, bool folder) {
+        engine.ValidatePath(f.Path); if (!File.Exists(f.Path)) { Alert("Файл отсутствует."); return; }
         if (folder) Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{f.Path}\"") { UseShellExecute = true });
         else if (Confirm("Открыть файл во внешнем приложении?\n\n" + f.Path)) Process.Start(new ProcessStartInfo(f.Path) { UseShellExecute = true });
     }
-    void BuildPlan(bool safe) {
-        var selected = resultGrid?.SelectedItems.Cast<FileEntry>().ToList() ?? [];
+    void BuildPlan(bool safe, List<FileEntry>? selected = null) {
+        selected ??= resultGrid?.SelectedItems.Cast<FileEntry>().ToList() ?? [];
         if (selected.Count == 0) { Alert("Сначала выберите файлы. Ctrl+A в таблице выбирает все результаты."); return; }
         string? destination = safe ? null : ChooseFolder("Куда сортировать? Выберите папку внутри рабочей области");
         if (!safe && destination == null) return;
@@ -877,7 +887,7 @@ public class MainWindow : Window {
         actions.Children.Add(Button("Проверить незавершённую запись", () => { if (grid.SelectedItem is JournalEntry e) Work(() => { var message = engine.Reconcile(e); Dispatcher.Invoke(() => Alert(message)); }, ShowJournal); }));
         Column(grid, "Время", "Time", 150); Column(grid, "Результат", "State", 120); Column(grid, "Исходный путь", "Source", 300); Column(grid, "Новый путь", "Target", 300); Column(grid, "Причина ошибки", "Error", 250); Column(grid, "Отмена операции", "UndoOf", 200);
         var entries = engine.Journal();
-        var dates = new WrapPanel();
+        var dates = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
         Top(page, dates);
         var start = DateField("Дата операции с"); var end = DateField("Дата операции по");
         foreach (var (label, picker) in new[] { ("Дата с", start), ("Дата по", end) }) {
@@ -945,12 +955,12 @@ public class TutorialWindow : Window {
     readonly (string Title, string Text)[] pages = [
         ("Добавить рабочую папку", "Эта кнопка выбирает папку, файлы которой можно упорядочить."),
         ("Исключить папку", "Эта кнопка добавляет папку, которую приложение всегда будет пропускать."),
-        ("Построить индекс", "Эта кнопка создаёт локальный список файлов. Сами файлы при этом не меняются."),
+        ("Перейти к поиску", "Откройте поиск по рабочим папкам. Индекс обновляется автоматически."),
         ("Найти файл по имени", "Введите сюда часть имени — результаты отфильтруются сразу."),
         ("Выбрать файлы", "В этой таблице выберите один или несколько файлов для следующего действия."),
-        ("Добавить теги", "Нажмите ячейку в столбце «Теги». Введите теги через запятую и нажмите Enter. Чтобы удалить все теги, очистите ячейку."),
+        ("Добавить теги", "Нажмите правой кнопкой на файл и выберите «Теги файла»."),
         ("Создать план сортировки", "Эта кнопка готовит план перемещений. До подтверждения файлы остаются на месте."),
-        ("Переместить в безопасную зону", "Эта кнопка убирает выбранные файлы в обратимую безопасную зону."),
+        ("Переместить в безопасную зону", "Щёлкните правой кнопкой по файлу и выберите «В безопасную зону», чтобы открыть план перемещения."),
         ("Проверить план", "Здесь показаны точные исходные и целевые пути. Каждую строку можно пропустить."),
         ("Подтвердить перемещение", "Только эта кнопка применяет проверенный план и начинает перемещение."),
         ("Отменить перемещение", "Выберите запись в журнале и нажмите эту кнопку, чтобы вернуть файл.")
