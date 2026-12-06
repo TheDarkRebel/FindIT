@@ -153,7 +153,7 @@ public class Engine {
     public void SetTags(string path, IEnumerable<string> tags) {
         path = NormalizePath(path);
         ValidatePath(path);
-        if (!File.Exists(path)) throw new IOException("Файл не найден. Обновите индекс.");
+        if (!File.Exists(path)) throw new IOException("Файл не найден.");
         var normalized = NormalizeUserTags(tags);
         if (normalized.Count == 0) Settings.FileTags.Remove(path);
         else Settings.FileTags[path] = normalized;
