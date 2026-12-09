@@ -81,10 +81,15 @@ public static class Recommendations {
 }
 
 public class Engine {
+    private sealed record IndexContent(List<FileEntry> Files, IReadOnlyList<string> Folders, IReadOnlyDictionary<string, decimal> FolderSizes);
+    private volatile IndexContent indexContent;
+
     public const string SafeZoneName = ".Файлопорядок-безопасная-зона";
     public string DataDirectory { get; }
     public Settings Settings { get; private set; }
-    public List<FileEntry> Index { get; private set; } = [];
+    public List<FileEntry> Index => indexContent.Files;
+    public IReadOnlyList<string> IndexedFolders => indexContent.Folders;
+    public IReadOnlyDictionary<string, decimal> IndexedFolderSizes => indexContent.FolderSizes;
     public bool HasIndexSnapshot { get; private set; }
     public DateTime? IndexUpdatedAt { get; private set; }
     public List<string> ScanWarnings { get; } = [];
@@ -100,7 +105,7 @@ public class Engine {
         var indexPath = System.IO.Path.Combine(DataDirectory, "index.json");
         HasIndexSnapshot = File.Exists(indexPath);
         IndexUpdatedAt = HasIndexSnapshot ? File.GetLastWriteTime(indexPath) : null;
-        Index = Read<List<FileEntry>>("index.json") ?? [];
+        indexContent = new(Read<List<FileEntry>>("index.json") ?? [], [], new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase));
     }
     private T? Read<T>(string file) {
         var path = System.IO.Path.Combine(DataDirectory, file);
@@ -239,6 +244,7 @@ public class Engine {
     }
     public void Scan() {
         var files = new Dictionary<string, FileEntry>(StringComparer.OrdinalIgnoreCase);
+        var folders = new List<string>();
         ScanWarnings.Clear();
         var pending = new Stack<string>(Settings.Roots.Select(NormalizePath));
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -252,24 +258,54 @@ public class Engine {
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ScanWarnings.Add(path + ": " + ex.Message); }
                 }
                 foreach (var child in Directory.EnumerateDirectories(folder)) if (!IsInSafeZone(child)) pending.Push(child);
+                folders.Add(folder);
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ScanWarnings.Add(folder + ": " + ex.Message); }
         }
         var snapshot = files.Values.OrderBy(f => f.Name).ToList();
+        folders.Sort(StringComparer.Ordinal);
+        var folderSizes = BuildFolderSizes(snapshot, folders);
+        var previousFolders = IndexedFolders;
         Save("index.json", snapshot);
-        Index = snapshot;
+        indexContent = new(snapshot, folders.SequenceEqual(previousFolders, StringComparer.Ordinal) ? previousFolders : folders, folderSizes);
         HasIndexSnapshot = true;
         IndexUpdatedAt = DateTime.Now;
     }
-    public IEnumerable<FileEntry> Search(string? query, string? type = "", DateTime? from = null, DateTime? to = null, string? tag = "") {
+    private static IReadOnlyDictionary<string, decimal> BuildFolderSizes(IEnumerable<FileEntry> files, IReadOnlyList<string> folders) {
+        var sizes = new Dictionary<string, decimal>(folders.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var folder in folders) sizes.Add(folder, 0);
+        foreach (var file in files) {
+            var folder = System.IO.Path.GetDirectoryName(file.Path);
+            if (folder != null) sizes[folder] = sizes.GetValueOrDefault(folder) + file.Size;
+        }
+
+        // A parent sorts before its descendants, so the reverse order accumulates children first.
+        var paths = sizes.Keys.ToArray();
+        Array.Sort(paths, StringComparer.OrdinalIgnoreCase);
+        for (int i = paths.Length - 1; i >= 0; i--) {
+            var folder = paths[i];
+            for (var parent = System.IO.Path.GetDirectoryName(folder); parent != null; parent = System.IO.Path.GetDirectoryName(parent)) {
+                if (!sizes.TryGetValue(parent, out var total)) continue;
+                sizes[parent] = total + sizes[folder];
+                break;
+            }
+        }
+        return sizes;
+    }
+    public IEnumerable<FileEntry> Search(string? query, string? type = "", DateTime? from = null, DateTime? to = null,
+        string? tag = "", string? folder = null, bool includeSubfolders = true) {
         query ??= "";
         type = (type ?? "").Trim();
         tag = (tag ?? "").Trim();
+        if (folder != null) folder = NormalizePath(folder);
         if (from.HasValue && to.HasValue && from.Value.Date > to.Value.Date) throw new IOException("Дата начала не может быть позже даты окончания.");
         var extension = type.Length == 0 || type.StartsWith('.') ? type : "." + type;
         return Index.Where(f =>
             Settings.Roots.Any(r => Within(f.Path, r))
             && !Settings.Exclusions.Any(r => Within(f.Path, r))
             && !IsInSafeZone(f.Path)
+            && (folder == null || (includeSubfolders
+                ? Within(f.Path, folder)
+                : string.Equals(System.IO.Path.GetDirectoryName(f.Path), folder, StringComparison.OrdinalIgnoreCase)))
             && f.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
             && (extension == "" || f.Type.Equals(extension, StringComparison.OrdinalIgnoreCase))
             && (!from.HasValue || f.Modified.ToLocalTime().Date >= from.Value.Date)

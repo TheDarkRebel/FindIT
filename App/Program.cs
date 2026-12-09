@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
@@ -9,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
@@ -39,6 +41,10 @@ public static class Program {
     }
 }
 public class MainWindow : Window {
+    const string FoldersTitle = "Рабочие папки";
+    const string SearchTitle = "Поиск файлов";
+    const string PlanTitle = "План сортировки";
+    const string JournalTitle = "Журнал и отмена";
     const double CollapsedSidebarWidth = 52;
     static readonly Thickness ExpandedSidebarPadding = new(14);
     sealed record Palette(string Name, Color Accent, Color Background, Color Alternate, Color Border, Color Surface, Color Text, Color Muted);
@@ -92,7 +98,10 @@ public class MainWindow : Window {
     Brush accent = new SolidColorBrush(Color.FromRgb(38, 99, 75));
     int paletteIndex;
     readonly ObservableCollection<PlanRow> plan = [];
-    ObservableCollection<FileEntry> results = [];
+    ObservableCollection<SearchResultRow> searchRows = [];
+    SearchFolderNavigation? folderNavigation;
+    DataGridColumn? searchSortColumn;
+    ListSortDirection searchSortDirection;
     Action? refreshFilePreview;
     bool updatingTagChoices;
     DataGrid? resultGrid, planGrid;
@@ -167,10 +176,10 @@ public class MainWindow : Window {
         Top(sidebarLayout, menuToggle);
         sidebarLayout.Children.Add(sidebarBody);
 
-        navigation.Children.Add(NavigationButton("Рабочие папки", ShowFolders));
-        navigation.Children.Add(NavigationButton("Поиск файлов", ShowSearch));
-        navigation.Children.Add(NavigationButton("План сортировки", ShowPlan));
-        navigation.Children.Add(NavigationButton("Журнал и отмена", ShowJournal));
+        navigation.Children.Add(NavigationButton(FoldersTitle, ShowFolders));
+        navigation.Children.Add(NavigationButton(SearchTitle, ShowSearch));
+        navigation.Children.Add(NavigationButton(PlanTitle, ShowPlan));
+        navigation.Children.Add(NavigationButton(JournalTitle, ShowJournal));
         var settings = NavigationButton("⚙  Настройки", () => settingsPopup.IsOpen = !settingsPopup.IsOpen);
         DockPanel.SetDock(settings, Dock.Bottom);
         sidebarBody.Children.Add(settings);
@@ -481,7 +490,10 @@ public class MainWindow : Window {
         indexRefreshing = true;
         try {
             await Task.Run(engine.Scan);
-            if (currentView == "search") RefreshSearch();
+            if (currentView == "search") {
+                folderNavigation?.RefreshFolders();
+                RefreshSearch();
+            }
             var fileCount = $"{engine.Index.Count} {RussianForm(engine.Index.Count, "файл", "файла", "файлов")}";
             status.Text = $"Индекс обновлён автоматически: {fileCount}.";
         } catch (Exception ex) {
@@ -537,12 +549,16 @@ public class MainWindow : Window {
         var lastTwo = number % 100; if (lastTwo is >= 11 and <= 14) return many;
         return (number % 10) switch { 1 => one, 2 or 3 or 4 => few, _ => many };
     }
-    DockPanel Page(string title, string subtitle) {
+    DockPanel Page(string title) {
         refreshFilePreview = null;
-        var page = new DockPanel { Background = new SolidColorBrush(CurrentPalette.Background) }; var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 20) };
-        heading.Children.Add(new TextBlock { Text = title, Tag = "Accent", FontSize = 30, FontWeight = FontWeights.SemiBold, Foreground = HeadingAccent() });
-        if (!string.IsNullOrWhiteSpace(subtitle)) heading.Children.Add(new TextBlock { Text = subtitle, Tag = "Muted", Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(CurrentPalette.Muted) });
-        DockPanel.SetDock(heading, Dock.Top); page.Children.Add(heading); content.Content = page; return page;
+        folderNavigation = null;
+        var page = new DockPanel { Background = new SolidColorBrush(CurrentPalette.Background) };
+        Top(page, new TextBlock {
+            Text = title, Tag = "Accent", FontSize = 30, FontWeight = FontWeights.SemiBold,
+            Foreground = HeadingAccent(), Margin = new Thickness(0, 0, 0, 20)
+        });
+        content.Content = page;
+        return page;
     }
     new static void Top(DockPanel p, UIElement c) { DockPanel.SetDock(c, Dock.Top); p.Children.Add(c); }
     string? ChooseFolder(string title) { var dialog = new OpenFolderDialog { Title = title }; return dialog.ShowDialog(this) == true ? dialog.FolderName : null; }
@@ -551,7 +567,7 @@ public class MainWindow : Window {
     void ShowFolders() {
         currentView = "folders";
         tutorialTargets.Clear();
-        var page = Page("Начнём с ваших папок", "Выберите область поиска. Системные папки и ссылки пропускаются; файлы при индексации не меняются.");
+        var page = Page(FoldersTitle);
         var body = new StackPanel(); page.Children.Add(body);
         var actions = new WrapPanel(); body.Children.Add(actions);
         var roots = new ListBox { Height = 155, ItemsSource = engine.Settings.Roots, Margin = new Thickness(0, 10, 0, 16) };
@@ -583,7 +599,7 @@ public class MainWindow : Window {
     void ShowSearch() {
         currentView = "search";
         tutorialTargets.Clear();
-        var page = Page("Найдите нужное", "Щёлкните правой кнопкой по файлу, чтобы открыть меню. Ctrl и Shift позволяют выбрать несколько файлов.");
+        var page = Page(SearchTitle);
         var filters = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
         var textPadding = new Thickness(9, 4, 9, 4);
         query = new TextBox { Width = 270, ToolTip = "Часть имени файла", Margin = new Thickness(0, 0, 10, 0), Padding = textPadding, VerticalContentAlignment = VerticalAlignment.Center };
@@ -615,8 +631,12 @@ public class MainWindow : Window {
             Margin = new Thickness(0, 0, 0, 12)
         };
         Top(page, showPreview);
+        var navigation = new SearchFolderNavigation(engine, (label, action) => Button(label, action));
+        folderNavigation = navigation;
+        Top(page, navigation);
+        navigation.Changed += RefreshSearch;
         var layout = new LayoutGrid();
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 240 });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 120 });
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var previewColumn = new ColumnDefinition { Width = new GridLength(0) };
         layout.ColumnDefinitions.Add(previewColumn);
@@ -624,9 +644,32 @@ public class MainWindow : Window {
 
         var grid = Grid(true);
         resultGrid = grid;
-        Column(grid, "Имя", "Name", 200); Column(grid, "Тип", "Type", 60); AddTagsColumn(grid);
-        Column(grid, "Байт", "Size", 80); Column(grid, "Изменён (UTC)", "Modified", 150); Column(grid, "Путь", "Path", 380);
+        searchSortColumn = null;
+        AddSearchNameColumn(grid);
+        Column(grid, "Тип", nameof(SearchResultRow.Type), 70);
+        AddTagsColumn(grid);
+        AddSearchSizeColumn(grid);
+        Column(grid, "Изменён (UTC)", nameof(SearchResultRow.Modified), 150);
+        Column(grid, "Путь", nameof(SearchResultRow.Path), 380);
         AddFileContextMenu(grid);
+        grid.Sorting += (_, e) => {
+            e.Handled = true;
+            searchSortDirection = searchSortColumn == e.Column && searchSortDirection == ListSortDirection.Ascending
+                ? ListSortDirection.Descending : ListSortDirection.Ascending;
+            searchSortColumn = e.Column;
+            ApplySearchSort(grid);
+        };
+        grid.MouseDoubleClick += (_, e) => {
+            if (e.ChangedButton == MouseButton.Left && e.OriginalSource is DependencyObject source
+                && ItemsControl.ContainerFromElement(grid, source) is DataGridRow { Item: SearchResultRow { IsFile: false } folder })
+                navigation.Open(folder.Path);
+        };
+        grid.PreviewKeyDown += (_, e) => {
+            if (e.Key != Key.Enter || grid.SelectedItem is not SearchResultRow { IsFile: false } folder) return;
+            e.Handled = true;
+            navigation.Open(folder.Path);
+        };
+        grid.BeginningEdit += (_, e) => e.Cancel = e.Row.Item is SearchResultRow { IsFile: false };
         tutorialTargets["results"] = grid;
         layout.Children.Add(grid);
 
@@ -642,14 +685,14 @@ public class MainWindow : Window {
         void UpdatePreview() {
             preview.Children.Clear();
             if (!showFileContents) return;
-            if (grid.SelectedItem is FileEntry file) Preview(file, preview);
+            if (grid.SelectedItem is SearchResultRow { File: FileEntry file }) Preview(file, preview);
             else preview.Children.Add(new TextBlock { Text = "Сведения о файле\n\nВыберите файл в таблице", TextWrapping = TextWrapping.Wrap });
             ApplyPaletteTo(preview, CurrentPalette);
         }
         void UpdatePreviewLayout() {
             scroll.Visibility = splitter.Visibility = showFileContents ? Visibility.Visible : Visibility.Collapsed;
-            previewColumn.MinWidth = showFileContents ? 180 : 0;
-            previewColumn.MaxWidth = showFileContents ? Math.Clamp(layout.ActualWidth - 248, 180, 420) : 0;
+            previewColumn.MinWidth = showFileContents ? 140 : 0;
+            previewColumn.MaxWidth = showFileContents ? Math.Clamp(layout.ActualWidth - 128, 140, 420) : 0;
             previewColumn.Width = new GridLength(showFileContents ? Math.Min(previewWidth, previewColumn.MaxWidth) : 0);
         }
         void TogglePreview(object sender, RoutedEventArgs e) {
@@ -668,25 +711,72 @@ public class MainWindow : Window {
         ApplyPaletteAfterLayout(page);
     }
     void RefreshSearch() {
+        if (resultGrid == null || folderNavigation == null) return;
+        var folderSizes = engine.IndexedFolderSizes;
+        var folders = folderNavigation.VisibleFolders.Select(path => new SearchResultRow(path,
+            FolderSize: folderSizes.TryGetValue(path, out var total) ? total : null));
+        var rows = new ObservableCollection<SearchResultRow>(folders);
         try {
-            results = new(engine.Search(query.Text, type.Text.Trim(), from.SelectedDate, to.SelectedDate, tagQuery.Text.Trim()));
-            foreach (var file in results) file.Tags = engine.GetTagText(file.Path);
-            if (resultGrid != null) resultGrid.ItemsSource = results;
+            var files = engine.Search(query.Text, type.Text.Trim(), from.SelectedDate, to.SelectedDate, tagQuery.Text.Trim(),
+                folderNavigation.CurrentFolder, folderNavigation.IncludeSubfolders).ToList();
+            foreach (var file in files) {
+                file.Tags = engine.GetTagText(file.Path);
+                rows.Add(new SearchResultRow(file.Path, file));
+            }
             status.Text = !engine.HasIndexSnapshot
                 ? ""
-                : results.Count == 0
-                    ? "По заданным фильтрам ничего не найдено. Индекс готов; измените запрос или сбросьте фильтры."
-                    : $"Найдено: {results.Count} • Выберите файлы для сортировки или безопасной зоны.";
+                : files.Count == 0 ? "Файлы не найдены." : $"Файлов в списке: {files.Count}.";
         } catch (Exception ex) {
-            results = [];
-            if (resultGrid != null) resultGrid.ItemsSource = results;
             status.Text = "Ошибка поиска: " + ex.Message;
         }
+        searchRows = rows;
+        resultGrid.ItemsSource = searchRows;
+        ApplySearchSort(resultGrid);
+    }
+    void ApplySearchSort(DataGrid grid) {
+        using (grid.Items.DeferRefresh()) {
+            grid.Items.SortDescriptions.Clear();
+            grid.Items.SortDescriptions.Add(new SortDescription(nameof(SearchResultRow.IsFile), ListSortDirection.Ascending));
+            grid.Items.SortDescriptions.Add(searchSortColumn == null
+                ? new SortDescription(nameof(SearchResultRow.Name), ListSortDirection.Ascending)
+                : new SortDescription(searchSortColumn.SortMemberPath, searchSortDirection));
+        }
+        foreach (var column in grid.Columns) column.SortDirection = column == searchSortColumn ? searchSortDirection : null;
+    }
+    static void AddSearchSizeColumn(DataGrid grid) {
+        var cellStyle = new Style(typeof(DataGridCell));
+        var folderSize = new DataTrigger { Binding = new Binding(nameof(SearchResultRow.HasIndexedFolderSize)), Value = true };
+        folderSize.Setters.Add(new Setter(ToolTipProperty, "Размер по индексу, включая подпапки"));
+        cellStyle.Triggers.Add(folderSize);
+        grid.Columns.Add(new DataGridTextColumn {
+            Header = "Размер", Binding = new Binding(nameof(SearchResultRow.SizeLabel)), SortMemberPath = nameof(SearchResultRow.Size),
+            Width = 100, IsReadOnly = true, CellStyle = cellStyle
+        });
+    }
+    static void AddSearchNameColumn(DataGrid grid) {
+        grid.Columns.Add(new DataGridTemplateColumn {
+            Header = "Имя", Width = 230, IsReadOnly = true, SortMemberPath = nameof(SearchResultRow.Name),
+            CellTemplate = (DataTemplate)XamlReader.Parse("""
+                <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    <DockPanel Margin="5,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="Icon" DockPanel.Dock="Left" FontFamily="Segoe MDL2 Assets"
+                                   Text="&#xE8A5;" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                    </DockPanel>
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsFile}" Value="False">
+                            <Setter TargetName="Icon" Property="Text" Value="&#xE8B7;"/>
+                        </DataTrigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+                """)
+        });
     }
     void Preview(FileEntry f, StackPanel panel) {
         panel.Children.Add(new TextBlock { Text = f.Name, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
         var tagText = engine.GetTagText(f.Path);
-        panel.Children.Add(new TextBlock { Text = $"{f.Size:N0} байт\n{f.Modified.ToLocalTime():g} (локальное время)\nТеги: {(tagText == "" ? "нет" : tagText)}\n{f.Path}", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 18) });
+        panel.Children.Add(new TextBlock { Text = $"{SearchResultRow.FormatSize(f.Size)}\n{f.Modified.ToLocalTime():g} (локальное время)\nТеги: {(tagText == "" ? "нет" : tagText)}\n{f.Path}", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 18) });
         try {
             engine.ValidatePath(f.Path); if (!File.Exists(f.Path)) throw new IOException("Файл не найден.");
             if (new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif" }.Contains(f.Type) && f.Size <= 20_000_000) {
@@ -700,10 +790,10 @@ public class MainWindow : Window {
     }
     void AddTagsColumn(DataGrid grid) {
         var column = new DataGridTemplateColumn {
-            Header = "Теги", Width = 160, SortMemberPath = "Tags",
+            Header = "Теги", Width = 160, SortMemberPath = "File.Tags",
             CellTemplate = (DataTemplate)XamlReader.Parse("""
                 <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                    <TextBlock Text="{Binding Tags}" VerticalAlignment="Center" Margin="3,0"
+                    <TextBlock Text="{Binding File.Tags, FallbackValue=''}" VerticalAlignment="Center" Margin="3,0"
                                ToolTip="Нажмите, чтобы изменить теги"/>
                 </DataTemplate>
                 """),
@@ -719,7 +809,7 @@ public class MainWindow : Window {
         cells.Setters.Add(new EventSetter(UIElement.PreviewMouseLeftButtonDownEvent,
             new System.Windows.Input.MouseButtonEventHandler((sender, e) => {
                 var cell = (DataGridCell)sender;
-                if (cell.IsEditing || System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.None) return;
+                if (cell.IsEditing || cell.DataContext is not SearchResultRow { IsFile: true } || Keyboard.Modifiers != ModifierKeys.None) return;
                 grid.SelectedItem = cell.DataContext;
                 grid.CurrentCell = new DataGridCellInfo(cell.DataContext, column);
                 cell.Focus();
@@ -729,7 +819,7 @@ public class MainWindow : Window {
 
         ComboBox? editor = null;
         grid.PreparingCellForEdit += (_, e) => {
-            if (e.Column != column || e.Row.Item is not FileEntry file) return;
+            if (e.Column != column || e.Row.Item is not SearchResultRow { File: FileEntry file }) return;
             e.EditingElement.ApplyTemplate();
             editor = FindTagEditor(e.EditingElement);
             if (editor == null) return;
@@ -744,7 +834,7 @@ public class MainWindow : Window {
         };
         grid.CellEditEnding += (_, e) => {
             if (e.Column != column || editor == null || e.EditAction != DataGridEditAction.Commit
-                || e.Row.Item is not FileEntry file || editor.Text == file.Tags) return;
+                || e.Row.Item is not SearchResultRow { File: FileEntry file } || editor.Text == file.Tags) return;
             var tags = editor.Text.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             try { engine.SetTags(file.Path, tags); }
             catch (Exception ex) { e.Cancel = true; status.Text = ex.Message; return; }
@@ -766,13 +856,13 @@ public class MainWindow : Window {
     void AddFileContextMenu(DataGrid grid) {
         var menu = new ContextMenu { Template = UiTemplates.FileMenuTemplate() };
         var itemStyle = UiTemplates.FileMenuItemStyle();
-        FileEntry? target = null;
+        SearchResultRow? target = null;
         List<FileEntry> selected = [];
         menu.Opened += (_, _) => {
-            target = (menu.PlacementTarget as DataGridRow)?.Item as FileEntry;
-            if (target == null) { menu.IsOpen = false; return; }
+            target = (menu.PlacementTarget as DataGridRow)?.Item as SearchResultRow;
+            if (target?.File == null) { menu.IsOpen = false; return; }
             if (!grid.SelectedItems.Contains(target)) grid.SelectedItem = target;
-            selected = grid.SelectedItems.Cast<FileEntry>().ToList();
+            selected = SelectedFiles(grid);
             foreach (var key in new[] { "PaletteSurface", "PaletteBorder", "PaletteText", "PaletteAccent" })
                 menu.Resources[key] = Resources[key];
         };
@@ -780,8 +870,8 @@ public class MainWindow : Window {
         void AddItem(string title, Action<FileEntry> action) {
             var item = new MenuItem { Header = title, Style = itemStyle };
             item.Click += (_, _) => {
-                if (target == null) return;
-                try { action(target); }
+                if (target?.File is not FileEntry file) return;
+                try { action(file); }
                 catch (Exception ex) { Alert(ex.Message); }
             };
             menu.Items.Add(item);
@@ -792,7 +882,9 @@ public class MainWindow : Window {
         AddItem("Показать в папке", file => OpenFile(file, true));
         AddItem("Теги файла", EditFileTags);
         var rowStyle = new Style(typeof(DataGridRow), grid.RowStyle);
-        rowStyle.Setters.Add(new Setter(FrameworkElement.ContextMenuProperty, menu));
+        var fileRow = new DataTrigger { Binding = new Binding(nameof(SearchResultRow.IsFile)), Value = true };
+        fileRow.Setters.Add(new Setter(FrameworkElement.ContextMenuProperty, menu));
+        rowStyle.Triggers.Add(fileRow);
         grid.RowStyle = rowStyle;
     }
 
@@ -815,9 +907,10 @@ public class MainWindow : Window {
             tagQuery.Text = filter;
         } finally { updatingTagChoices = false; }
 
-        if (!tags.Any(tag => tag.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)) && !string.IsNullOrWhiteSpace(filter))
-            results.Remove(file);
-        else if (ReferenceEquals(resultGrid?.SelectedItem, file)) refreshFilePreview?.Invoke();
+        if (!tags.Any(tag => tag.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)) && !string.IsNullOrWhiteSpace(filter)) {
+            var row = searchRows.FirstOrDefault(row => ReferenceEquals(row.File, file));
+            if (row != null) searchRows.Remove(row);
+        } else if (resultGrid?.SelectedItem is SearchResultRow row && ReferenceEquals(row.File, file)) refreshFilePreview?.Invoke();
         status.Text = tags.Count == 0 ? $"Теги файла «{file.Name}» удалены." : $"Теги файла «{file.Name}» сохранены.";
     }
     void OpenFile(FileEntry f, bool folder) {
@@ -825,9 +918,10 @@ public class MainWindow : Window {
         if (folder) Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{f.Path}\"") { UseShellExecute = true });
         else if (Confirm("Открыть файл во внешнем приложении?\n\n" + f.Path)) Process.Start(new ProcessStartInfo(f.Path) { UseShellExecute = true });
     }
+    static List<FileEntry> SelectedFiles(DataGrid grid) => grid.SelectedItems.OfType<SearchResultRow>().Select(row => row.File).OfType<FileEntry>().ToList();
     void BuildPlan(bool safe, List<FileEntry>? selected = null) {
-        selected ??= resultGrid?.SelectedItems.Cast<FileEntry>().ToList() ?? [];
-        if (selected.Count == 0) { Alert("Сначала выберите файлы. Ctrl+A в таблице выбирает все результаты."); return; }
+        selected ??= resultGrid == null ? [] : SelectedFiles(resultGrid);
+        if (selected.Count == 0) { Alert("Сначала выберите файлы в таблице."); return; }
         string? destination = safe ? null : ChooseFolder("Куда сортировать? Выберите папку внутри рабочей области");
         if (!safe && destination == null) return;
         var rows = safe ? engine.BuildSafeZonePlan(selected) : engine.BuildSortPlan(selected, destination!);
@@ -843,7 +937,7 @@ public class MainWindow : Window {
     void ShowPlan() {
         currentView = "plan";
         tutorialTargets.Clear();
-        var page = Page("Сначала план — затем порядок", "Проверьте полные пути. Измените участие строки или дважды нажмите на целевой путь, чтобы исправить предложение.");
+        var page = Page(PlanTitle);
         var actions = new WrapPanel(); Top(page, actions);
         actions.Children.Add(Button("Отказаться и вернуться к поиску", () => { plan.Clear(); ShowSearch(); status.Text = "План сброшен. Файлы не перемещались."; }));
         actions.Children.Add(Button("Проверить план", () => { CommitPlan(); engine.CheckPlan(plan); planGrid?.Items.Refresh(); }));
@@ -876,7 +970,7 @@ public class MainWindow : Window {
     void ShowJournal() {
         currentView = "journal";
         tutorialTargets.Clear();
-        var page = Page("История под контролем", "");
+        var page = Page(JournalTitle);
         var grid = Grid(); var actions = new WrapPanel(); Top(page, actions);
         var undo = Button("Отменить выбранное перемещение", () => {
             if (grid.SelectedItem is not JournalEntry e) return;

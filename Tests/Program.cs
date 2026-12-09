@@ -101,6 +101,28 @@ var planDestination = Path.Combine(pathArea, "plan-destination");
 var occupiedTarget = Path.Combine(planDestination, "Документы", "example.txt");
 Directory.CreateDirectory(Path.GetDirectoryName(occupiedTarget)!); File.WriteAllText(occupiedTarget, "occupied");
 pathEngine.Scan();
+var nestedChild = Path.Combine(nested, "child"); Directory.CreateDirectory(nestedChild);
+var nestedChildFile = Path.Combine(nestedChild, "example.txt"); File.WriteAllText(nestedChildFile, "descendant");
+var otherFolder = Path.Combine(pathArea, "nested-extra"); Directory.CreateDirectory(otherFolder);
+File.WriteAllText(Path.Combine(otherFolder, "example.txt"), "sibling");
+var emptyFolder = Path.Combine(pathArea, "empty"); Directory.CreateDirectory(emptyFolder);
+var excludedFolder = Path.Combine(pathArea, "excluded"); Directory.CreateDirectory(excludedFolder);
+pathEngine.AddExclusion(excludedFolder);
+File.WriteAllText(Path.Combine(excludedFolder, "excluded.txt"), "not indexed");
+File.WriteAllText(Path.Combine(zoneChild, "hidden.txt"), "not indexed either");
+pathEngine.Scan();
+Check(pathEngine.IndexedFolders.Contains(emptyFolder) && !pathEngine.IndexedFolders.Contains(excludedFolder) && !pathEngine.IndexedFolders.Contains(zone),
+    "folder tree includes empty directories and skips exclusions and the safe zone");
+Check(pathEngine.Search("example", folder: nested).Select(file => file.Path).ToHashSet().SetEquals([nestedFile, nestedChildFile]),
+    "folder search includes descendants without including similarly named siblings");
+Check(pathEngine.Search("example", folder: nested, includeSubfolders: false).Single().Path == nestedFile,
+    "direct folder search leaves out descendants and keeps the name filter");
+var expectedNestedSize = new[] { nestedFile, unknownFile, nestedChildFile }.Sum(file => new FileInfo(file).Length);
+Check(pathEngine.IndexedFolderSizes[nested] == expectedNestedSize && pathEngine.IndexedFolderSizes[emptyFolder] == 0,
+    "folder sizes include nested files and distinguish empty folders");
+Check(pathEngine.IndexedFolderSizes[pathArea] == pathEngine.Index.Sum(file => (decimal)file.Size)
+    && !pathEngine.IndexedFolderSizes.ContainsKey(excludedFolder) && !pathEngine.IndexedFolderSizes.ContainsKey(zone),
+    "folder size counts overlapping roots once and skips excluded paths");
 var selectedFiles = pathEngine.Index.Where(f => f.Path == nestedFile || f.Path == unknownFile).ToList();
 var sortPreview = pathEngine.BuildSortPlan(selectedFiles, planDestination);
 var sortedFile = sortPreview.Single(row => row.Source == nestedFile);
