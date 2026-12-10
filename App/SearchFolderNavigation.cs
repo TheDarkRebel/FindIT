@@ -1,17 +1,19 @@
 using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using FileOrder.Core;
 
 namespace FileOrder;
 
-sealed class SearchFolderNavigation : DockPanel {
+sealed class SearchFolderNavigation : Border {
     readonly Engine engine;
     readonly Func<string, Action, Button> makeButton;
-    readonly WrapPanel breadcrumbs = new();
-    readonly CheckBox includeSubfolders = new() {
-        Content = "Включая подпапки", Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center
+    readonly StackPanel breadcrumbs = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    readonly ScrollViewer pathScroll = new() {
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        Focusable = false
     };
     readonly List<string> path = [];
     IReadOnlyList<string>? indexedFolders;
@@ -19,17 +21,26 @@ sealed class SearchFolderNavigation : DockPanel {
     string[] roots = [];
 
     public event Action? Changed;
+    public CheckBox SubfolderToggle { get; } = new() { Content = "Включая подпапки", VerticalAlignment = VerticalAlignment.Center };
     public string? CurrentFolder => path.Count > 0 ? path[^1] : null;
-    public bool IncludeSubfolders => CurrentFolder == null || includeSubfolders.IsChecked == true;
+    public bool IncludeSubfolders => CurrentFolder == null || SubfolderToggle.IsChecked == true;
     public IEnumerable<string> VisibleFolders => (CurrentFolder is string folder ? subfolders![folder] : roots).Where(IsIncluded);
 
     public SearchFolderNavigation(Engine engine, Func<string, Action, Button> makeButton) {
         this.engine = engine;
         this.makeButton = makeButton;
         Margin = new Thickness(0, 0, 0, 10);
-        Children.Add(new WrapPanel { Children = { breadcrumbs, includeSubfolders } });
-        includeSubfolders.Checked += (_, _) => Changed?.Invoke();
-        includeSubfolders.Unchecked += (_, _) => Changed?.Invoke();
+        MinHeight = 36;
+        Padding = new Thickness(6, 3, 6, 3);
+        BorderThickness = new Thickness(1);
+        CornerRadius = new CornerRadius(8);
+        SetResourceReference(BackgroundProperty, "PaletteSurface");
+        SetResourceReference(BorderBrushProperty, "PaletteBorder");
+        AutomationProperties.SetName(this, "Текущий путь");
+        pathScroll.Content = breadcrumbs;
+        Child = pathScroll;
+        SubfolderToggle.Checked += (_, _) => Changed?.Invoke();
+        SubfolderToggle.Unchecked += (_, _) => Changed?.Invoke();
         RefreshFolders();
         UpdateBreadcrumbs();
     }
@@ -65,12 +76,13 @@ sealed class SearchFolderNavigation : DockPanel {
 
     void UpdateBreadcrumbs() {
         breadcrumbs.Children.Clear();
-        includeSubfolders.Visibility = CurrentFolder == null ? Visibility.Collapsed : Visibility.Visible;
+        SubfolderToggle.Visibility = CurrentFolder == null ? Visibility.Collapsed : Visibility.Visible;
         AddSegment("Все рабочие папки", 0, null);
         for (int i = 0; i < path.Count; i++) {
             breadcrumbs.Children.Add(new TextBlock { Text = "›", Tag = "Muted", Margin = new Thickness(4, 4, 4, 4), VerticalAlignment = VerticalAlignment.Center });
             AddSegment(SearchResultRow.FolderName(path[i]), i + 1, path[i]);
         }
+        pathScroll.ScrollToRightEnd();
     }
 
     void AddSegment(string name, int depth, string? fullPath) {
@@ -91,6 +103,8 @@ sealed class SearchFolderNavigation : DockPanel {
         button.ToolTip = fullPath ?? name;
         button.Padding = new Thickness(8, 3, 8, 3);
         button.Margin = new Thickness(0);
+        button.BorderThickness = new Thickness(0);
+        button.Template = UiTemplates.ButtonTemplate(6, highlightBackground: true);
         breadcrumbs.Children.Add(button);
     }
 }

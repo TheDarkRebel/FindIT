@@ -634,13 +634,16 @@ public class MainWindow : Window {
         var sort = Button("Сортировать выбранное", () => BuildPlan(false), true);
         fileActions.Children.Add(sort); tutorialTargets["sort"] = sort;
 
-        var showPreview = new CheckBox {
-            Content = "Показывать содержимое файла", IsChecked = showFileContents,
-            Margin = new Thickness(0, 0, 0, 12)
-        };
-        Top(page, showPreview);
         var navigation = new SearchFolderNavigation(engine, (label, action) => Button(label, action));
         folderNavigation = navigation;
+        var showPreview = new CheckBox {
+            Content = "Показывать содержимое файла", IsChecked = showFileContents,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 18, 0)
+        };
+        var searchOptions = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        searchOptions.Children.Add(showPreview);
+        searchOptions.Children.Add(navigation.SubfolderToggle);
+        Top(page, searchOptions);
         Top(page, navigation);
         navigation.Changed += RefreshSearch;
         var layout = new LayoutGrid();
@@ -658,7 +661,6 @@ public class MainWindow : Window {
         AddTagsColumn(grid);
         AddSearchSizeColumn(grid);
         Column(grid, "Изменён (UTC)", nameof(SearchResultRow.Modified), 150);
-        Column(grid, "Путь", nameof(SearchResultRow.Path), 380);
         AddFileContextMenu(grid);
         grid.Sorting += (_, e) => {
             e.Handled = true;
@@ -763,14 +765,15 @@ public class MainWindow : Window {
     }
     static void AddSearchNameColumn(DataGrid grid) {
         grid.Columns.Add(new DataGridTemplateColumn {
-            Header = "Имя", Width = 230, IsReadOnly = true, SortMemberPath = nameof(SearchResultRow.Name),
+            Header = "Имя", Width = new DataGridLength(1, DataGridLengthUnitType.Star), MinWidth = 160,
+            IsReadOnly = true, SortMemberPath = nameof(SearchResultRow.Name),
             CellTemplate = (DataTemplate)XamlReader.Parse("""
                 <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
                     <DockPanel Margin="5,0" VerticalAlignment="Center">
                         <TextBlock x:Name="Icon" DockPanel.Dock="Left" FontFamily="Segoe MDL2 Assets"
                                    Text="&#xE8A5;" Margin="0,0,9,0" VerticalAlignment="Center"/>
-                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"/>
                     </DockPanel>
                     <DataTemplate.Triggers>
                         <DataTrigger Binding="{Binding IsFile}" Value="False">
