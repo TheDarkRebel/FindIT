@@ -45,6 +45,7 @@ public class MainWindow : Window {
     const string SearchTitle = "Поиск файлов";
     const string PlanTitle = "План сортировки";
     const string JournalTitle = "Журнал и отмена";
+    const string NoSearchResults = "Файлы не найдены";
     const double CollapsedSidebarWidth = 52;
     static readonly Thickness ExpandedSidebarPadding = new(14);
     sealed record Palette(string Name, Color Accent, Color Background, Color Alternate, Color Border, Color Surface, Color Text, Color Muted);
@@ -501,9 +502,10 @@ public class MainWindow : Window {
             if (currentView == "search") {
                 folderNavigation?.RefreshFolders();
                 RefreshSearch();
+            } else {
+                var fileCount = $"{engine.Index.Count} {RussianForm(engine.Index.Count, "файл", "файла", "файлов")}";
+                status.Text = $"Индекс обновлён автоматически: {fileCount}.";
             }
-            var fileCount = $"{engine.Index.Count} {RussianForm(engine.Index.Count, "файл", "файла", "файлов")}";
-            status.Text = $"Индекс обновлён автоматически: {fileCount}.";
         } catch (Exception ex) {
             Alert(ex.Message); status.Text = "Не удалось обновить индекс: " + ex.Message;
         } finally {
@@ -722,20 +724,28 @@ public class MainWindow : Window {
     }
     void RefreshSearch() {
         if (resultGrid == null || folderNavigation == null) return;
-        var folderSizes = engine.IndexedFolderSizes;
-        var folders = folderNavigation.VisibleFolders.Select(path => new SearchResultRow(path,
-            FolderSize: folderSizes.TryGetValue(path, out var total) ? total : null));
-        var rows = new ObservableCollection<SearchResultRow>(folders);
+        var name = query.Text;
+        var extension = type.Text.Trim();
+        var tag = tagQuery.Text.Trim();
+        var start = from.SelectedDate;
+        var end = to.SelectedDate;
+        bool hasFilters = name.Length > 0 || extension.Length > 0 || tag.Length > 0 || start.HasValue || end.HasValue;
+        var rows = new ObservableCollection<SearchResultRow>();
+        if (!hasFilters) {
+            var folderSizes = engine.IndexedFolderSizes;
+            foreach (var path in folderNavigation.VisibleFolders)
+                rows.Add(new SearchResultRow(path, FolderSize: folderSizes.TryGetValue(path, out var total) ? total : null));
+        }
         try {
-            var files = engine.Search(query.Text, type.Text.Trim(), from.SelectedDate, to.SelectedDate, tagQuery.Text.Trim(),
+            var files = engine.Search(name, extension, start, end, tag,
                 folderNavigation.CurrentFolder, folderNavigation.IncludeSubfolders).ToList();
             foreach (var file in files) {
                 file.Tags = engine.GetTagText(file.Path);
                 rows.Add(new SearchResultRow(file.Path, file));
             }
-            status.Text = !engine.HasIndexSnapshot
+            status.Text = !hasFilters && !engine.HasIndexSnapshot
                 ? ""
-                : files.Count == 0 ? "Файлы не найдены." : $"Файлов в списке: {files.Count}.";
+                : files.Count == 0 ? NoSearchResults : $"Файлов в списке: {files.Count}.";
         } catch (Exception ex) {
             status.Text = "Ошибка поиска: " + ex.Message;
         }
@@ -921,6 +931,10 @@ public class MainWindow : Window {
         if (!tags.Any(tag => tag.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)) && !string.IsNullOrWhiteSpace(filter)) {
             var row = searchRows.FirstOrDefault(row => ReferenceEquals(row.File, file));
             if (row != null) searchRows.Remove(row);
+            if (searchRows.Count == 0) {
+                status.Text = NoSearchResults;
+                return;
+            }
         } else if (resultGrid?.SelectedItem is SearchResultRow row && ReferenceEquals(row.File, file)) refreshFilePreview?.Invoke();
         status.Text = tags.Count == 0 ? $"Теги файла «{file.Name}» удалены." : $"Теги файла «{file.Name}» сохранены.";
     }
