@@ -60,6 +60,7 @@ public class MainWindow : Window {
     readonly DockPanel sidebarBody = new();
     readonly GeometryDrawing menuIcon = new(null, new Pen(Brushes.Black, 1), Geometry.Parse("M 0,0 L 10,0 M 0,4 L 10,4 M 0,8 L 10,8"));
     readonly Button menuToggle;
+    readonly Button searchNavigation;
     readonly ThemedWindowFrame windowFrame;
     readonly Popup settingsPopup = new() { StaysOpen = false, AllowsTransparency = true, Placement = PlacementMode.Right, HorizontalOffset = 12 };
     readonly Border settingsPanel = new() { Padding = new Thickness(18), CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Width = 270 };
@@ -177,7 +178,8 @@ public class MainWindow : Window {
         sidebarLayout.Children.Add(sidebarBody);
 
         navigation.Children.Add(NavigationButton(FoldersTitle, ShowFolders));
-        navigation.Children.Add(NavigationButton(SearchTitle, ShowSearch));
+        searchNavigation = NavigationButton(SearchTitle, ShowSearch);
+        navigation.Children.Add(searchNavigation);
         navigation.Children.Add(NavigationButton(PlanTitle, ShowPlan));
         navigation.Children.Add(NavigationButton(JournalTitle, ShowJournal));
         var settings = NavigationButton("⚙  Настройки", () => settingsPopup.IsOpen = !settingsPopup.IsOpen);
@@ -208,11 +210,17 @@ public class MainWindow : Window {
         ApplyPalette();
         Loaded += (_, _) => {
             ApplyPalette();
-            if (!engine.Settings.TutorialCompleted) ShowTutorial(true);
             RebuildIndexWatchers();
             if (engine.Settings.Roots.Count > 0) ScheduleIndexRefresh(TimeSpan.FromSeconds(1));
         };
+        if (!engine.Settings.TutorialCompleted) ContentRendered += StartFirstRunTutorial;
         if (engine.Journal().Any(e => e.State == "Намерение")) status.Text = "В журнале есть незавершённые операции. Откройте журнал и проверьте их.";
+    }
+    void StartFirstRunTutorial(object? sender, EventArgs e) {
+        ContentRendered -= StartFirstRunTutorial;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () => {
+            if (IsVisible && activeTutorial == null && !engine.Settings.TutorialCompleted) ShowTutorial(true);
+        });
     }
     void ShowTutorial(bool recordCompletion) {
         var palette = CurrentPalette;
@@ -236,7 +244,7 @@ public class MainWindow : Window {
     }
     void ShowTutorialStep(int index) {
         ClearTutorialHighlight();
-        var keys = new[] { "add-root", "exclude", "open-search", "query", "results", "results", "sort", "results", "plan-grid", "confirm", "undo" };
+        var keys = new[] { "add-root", "exclude", "search-navigation", "query", "results", "results", "sort", "results", "plan-grid", "confirm", "undo" };
         if (index <= 2) ShowFolders();
         else if (index <= 7) ShowSearch();
         else if (index <= 9) ShowPlan();
@@ -570,26 +578,26 @@ public class MainWindow : Window {
         var page = Page(FoldersTitle);
         var body = new StackPanel(); page.Children.Add(body);
         var actions = new WrapPanel(); body.Children.Add(actions);
-        var roots = new ListBox { Height = 155, ItemsSource = engine.Settings.Roots, Margin = new Thickness(0, 10, 0, 16) };
+        var roots = new ListBox { Height = 155, ItemsSource = engine.Settings.Roots, Margin = new Thickness(0, 0, 0, 20) };
         var addRoot = Button("+ Добавить папку", () => { var p = ChooseFolder("Рабочая папка"); if (p != null) { engine.AddRoot(p); ScopeChanged(); ShowFolders(); } }, true);
         actions.Children.Add(addRoot); tutorialTargets["add-root"] = addRoot;
         actions.Children.Add(Button("Убрать выбранную", () => { if (roots.SelectedItem is string p) { engine.Settings.Roots.Remove(p); engine.SaveSettings(); ScopeChanged(); ShowFolders(); } }));
         body.Children.Add(roots);
-        body.Children.Add(new TextBlock { Text = "Исключения", FontSize = 20, Margin = new Thickness(0, 8, 0, 8) });
-        var excluded = new ListBox { Height = 100, ItemsSource = engine.Settings.Exclusions, Margin = new Thickness(0, 0, 0, 10) };
-        body.Children.Add(excluded); var excludes = new WrapPanel(); body.Children.Add(excludes);
+        body.Children.Add(new TextBlock { Text = "Исключения", FontSize = 20, Margin = new Thickness(0, 0, 0, 10) });
+        var excluded = new ListBox { Height = 100, ItemsSource = engine.Settings.Exclusions, Margin = new Thickness(0, 0, 0, 16) };
+        var excludes = new WrapPanel(); body.Children.Add(excludes);
         var exclude = Button("+ Исключить папку", () => { var p = ChooseFolder("Исключить из обработки"); if (p != null) { engine.AddExclusion(p); ScopeChanged(); ShowFolders(); } });
         excludes.Children.Add(exclude); tutorialTargets["exclude"] = exclude;
         excludes.Children.Add(Button("Убрать исключение", () => { if (excluded.SelectedItem is string p) { engine.Settings.Exclusions.Remove(p); engine.SaveSettings(); ScopeChanged(); ShowFolders(); } }));
-        var openSearch = Button("Перейти к поиску", ShowSearch, true);
-        body.Children.Add(openSearch); tutorialTargets["open-search"] = openSearch;
+        body.Children.Add(excluded);
+        tutorialTargets["search-navigation"] = sidebarCollapsed ? menuToggle : searchNavigation;
         body.Children.Add(Button("Показать пропущенные пути", () => Alert(engine.ScanWarnings.Count == 0 ? "Пропущенных путей нет." : $"Всего пропущено: {engine.ScanWarnings.Count}. Показаны первые {Math.Min(50, engine.ScanWarnings.Count)} (предел — 50).\n\n{string.Join("\n", engine.ScanWarnings.Take(50))}")));
         ApplyPaletteAfterLayout(page);
     }
     string[] KnownTags() => engine.Settings.FileTags.Values.SelectMany(tags => tags)
         .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(tag => tag, StringComparer.CurrentCultureIgnoreCase).ToArray();
 
-    DatePicker DateField(string hint) => new() {
+    DatePicker DateField(string hint) => new NumericDatePicker {
         Width = 152, MinHeight = 38,
         Margin = new Thickness(0, 0, 10, 0), ToolTip = hint,
         Language = XmlLanguage.GetLanguage("ru-RU"), SelectedDateFormat = DatePickerFormat.Short,
@@ -983,14 +991,20 @@ public class MainWindow : Window {
         var entries = engine.Journal();
         var dates = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
         Top(page, dates);
+        const double dateControlHeight = 44;
         var start = DateField("Дата операции с"); var end = DateField("Дата операции по");
         foreach (var (label, picker) in new[] { ("Дата с", start), ("Дата по", end) }) {
             var field = new StackPanel();
             field.Children.Add(new TextBlock { Text = label });
+            picker.Height = dateControlHeight;
             field.Children.Add(picker);
             dates.Children.Add(field);
         }
-        dates.Children.Add(Button("Сбросить даты", () => { start.SelectedDate = null; end.SelectedDate = null; }));
+        var resetDates = Button("Сбросить даты", () => { start.SelectedDate = null; end.SelectedDate = null; });
+        resetDates.Height = dateControlHeight;
+        resetDates.VerticalAlignment = VerticalAlignment.Bottom;
+        resetDates.Margin = new Thickness(0);
+        dates.Children.Add(resetDates);
         var view = new ListCollectionView(entries);
         view.GroupDescriptions.Add(new PropertyGroupDescription("Time.Date"));
         view.Filter = item => {
@@ -1049,7 +1063,7 @@ public class TutorialWindow : Window {
     readonly (string Title, string Text)[] pages = [
         ("Добавить рабочую папку", "Эта кнопка выбирает папку, файлы которой можно упорядочить."),
         ("Исключить папку", "Эта кнопка добавляет папку, которую приложение всегда будет пропускать."),
-        ("Перейти к поиску", "Откройте поиск по рабочим папкам. Индекс обновляется автоматически."),
+        ("Поиск файлов", "Откройте раздел «Поиск файлов» в боковом меню. Если меню свёрнуто, сначала раскройте его."),
         ("Найти файл по имени", "Введите сюда часть имени — результаты отфильтруются сразу."),
         ("Выбрать файлы", "В этой таблице выберите один или несколько файлов для следующего действия."),
         ("Добавить теги", "Нажмите правой кнопкой на файл и выберите «Теги файла»."),

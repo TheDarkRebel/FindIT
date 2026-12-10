@@ -10,7 +10,7 @@ using System.Windows.Shell;
 namespace FileOrder;
 
 internal static class UiTemplates {
-    public static ControlTemplate ButtonTemplate(double radius) {
+    public static ControlTemplate ButtonTemplate(double radius, bool highlightBackground = false) {
         var border = new FrameworkElementFactory(typeof(Border));
         border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
         border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
@@ -21,13 +21,27 @@ internal static class UiTemplates {
         content.SetValue(FrameworkElement.HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
         content.SetValue(FrameworkElement.VerticalAlignmentProperty, new TemplateBindingExtension(Control.VerticalContentAlignmentProperty));
         content.SetValue(ContentPresenter.RecognizesAccessKeyProperty, true);
-        border.AppendChild(content);
+        const string highlightName = "HoverHighlight";
+        if (highlightBackground) {
+            var layers = new FrameworkElementFactory(typeof(Grid));
+            var highlight = new FrameworkElementFactory(typeof(Border), highlightName);
+            highlight.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.ForegroundProperty));
+            highlight.SetValue(Border.CornerRadiusProperty, new CornerRadius(radius));
+            highlight.SetValue(UIElement.IsHitTestVisibleProperty, false);
+            highlight.SetValue(UIElement.OpacityProperty, 0d);
+            layers.AppendChild(highlight);
+            layers.AppendChild(content);
+            border.AppendChild(layers);
+        } else border.AppendChild(content);
         var template = new ControlTemplate(typeof(Button)) { VisualTree = border };
         foreach (var (property, opacity) in new[] {
-            (UIElement.IsMouseOverProperty, 0.85), (ButtonBase.IsPressedProperty, 0.65)
+            (UIElement.IsMouseOverProperty, highlightBackground ? 0.18 : 0.85),
+            (ButtonBase.IsPressedProperty, highlightBackground ? 0.28 : 0.65)
         }) {
             var trigger = new Trigger { Property = property, Value = true };
-            trigger.Setters.Add(new Setter(UIElement.OpacityProperty, opacity));
+            var setter = new Setter(UIElement.OpacityProperty, opacity);
+            if (highlightBackground) setter.TargetName = highlightName;
+            trigger.Setters.Add(setter);
             template.Triggers.Add(trigger);
         }
         var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
@@ -181,9 +195,13 @@ internal static class UiTemplates {
                                                     Margin="{TemplateBinding Padding}" VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}" Visibility="Collapsed"/>
                                 </Grid>
                                 <ControlTemplate.Triggers>
-                                    <Trigger Property="Text" Value="">
+                                    <MultiTrigger>
+                                        <MultiTrigger.Conditions>
+                                            <Condition Property="Text" Value=""/>
+                                            <Condition Property="IsKeyboardFocusWithin" Value="False"/>
+                                        </MultiTrigger.Conditions>
                                         <Setter TargetName="PART_Watermark" Property="Visibility" Value="Visible"/>
-                                    </Trigger>
+                                    </MultiTrigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
                         </p:DatePickerTextBox.Template>
@@ -248,7 +266,7 @@ internal sealed class ThemedWindowFrame {
         var button = new Button {
             Content = icon, ToolTip = label, Width = 38, Height = 26, FontSize = 15,
             Padding = new Thickness(0), Margin = new Thickness(2, 0, 0, 0),
-            BorderThickness = new Thickness(0), Template = UiTemplates.ButtonTemplate(6),
+            BorderThickness = new Thickness(0), Template = UiTemplates.ButtonTemplate(6, highlightBackground: true),
             HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
         };
         AutomationProperties.SetName(button, label);
