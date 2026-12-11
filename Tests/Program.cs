@@ -16,6 +16,15 @@ Check(new Engine(data).Settings.TutorialCompleted, "tutorial completion persists
 e.Settings.DarkTheme = true; e.Settings.PaletteIndex = 2; e.SaveSettings();
 var themed = new Engine(data); Check(themed.Settings.DarkTheme && themed.Settings.PaletteIndex == 2, "theme and palette persist");
 e.AddRoot(area);
+var driveRoot = Path.GetPathRoot(area)!;
+var rootError = RejectMessage(() => e.AddRoot(driveRoot));
+Check(rootError.Contains("Нельзя добавить целый диск") && e.Settings.Roots.SequenceEqual([area]),
+    "whole drive cannot be added as a working folder");
+var legacyRootData = Path.Combine(root, "legacy-drive-root");
+Directory.CreateDirectory(legacyRootData);
+File.WriteAllText(Path.Combine(legacyRootData, "settings.json"), JsonSerializer.Serialize(new Settings { Roots = [driveRoot, area] }));
+var legacyRootEngine = new Engine(legacyRootData);
+Check(legacyRootEngine.Settings.Roots.SequenceEqual([area]), "whole drive from older settings is ignored");
 Reject(() => e.AddExclusion(Path.GetPathRoot(area)!), "whole drive cannot be excluded");
 Reject(() => e.AddExclusion(area), "whole working root cannot be excluded");
 for (int i = 0; i < 20; i++) File.WriteAllText(Path.Combine(area, $"document-{i}.txt"), "Content " + i);

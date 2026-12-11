@@ -94,8 +94,8 @@ public class Engine {
         DataDirectory = NormalizePath(dataDirectory);
         Directory.CreateDirectory(DataDirectory);
         Settings = Read<Settings>("settings.json") ?? new();
-        Settings.Roots = NormalizeDistinct(Settings.Roots);
-        Settings.Exclusions = NormalizeExclusions(Settings.Exclusions);
+        Settings.Roots = NormalizeFolderPaths(Settings.Roots);
+        Settings.Exclusions = NormalizeFolderPaths(Settings.Exclusions);
         Settings.FileTags = NormalizeTagMap(Settings.FileTags);
         var indexPath = System.IO.Path.Combine(DataDirectory, "index.json");
         HasIndexSnapshot = File.Exists(indexPath);
@@ -119,8 +119,8 @@ public class Engine {
         }
     }
     public void SaveSettings() {
-        Settings.Roots = NormalizeDistinct(Settings.Roots);
-        Settings.Exclusions = NormalizeExclusions(Settings.Exclusions);
+        Settings.Roots = NormalizeFolderPaths(Settings.Roots);
+        Settings.Exclusions = NormalizeFolderPaths(Settings.Exclusions);
         Settings.FileTags = NormalizeTagMap(Settings.FileTags);
         Save("settings.json", Settings);
     }
@@ -188,7 +188,7 @@ public class Engine {
         var root = System.IO.Path.GetPathRoot(normalized);
         return root != null && normalized.Equals(NormalizePath(root), StringComparison.OrdinalIgnoreCase);
     }
-    private static List<string> NormalizeExclusions(IEnumerable<string> paths) => NormalizeDistinct(paths)
+    private static List<string> NormalizeFolderPaths(IEnumerable<string> paths) => NormalizeDistinct(paths)
         .Where(path => !IsDriveRoot(path))
         .ToList();
     public static bool Within(string path, string root) {
@@ -217,6 +217,7 @@ public class Engine {
     }
     public void AddRoot(string path) {
         path = NormalizePath(path);
+        if (IsDriveRoot(path)) throw new IOException("Нельзя добавить целый диск. Выберите конкретную рабочую папку.");
         if (IsInSafeZone(path)) throw new IOException("Безопасную зону и её вложенные папки нельзя добавить как рабочую область.");
         ValidatePath(path, false);
         if (!Directory.Exists(path)) throw new IOException("Папка не найдена.");

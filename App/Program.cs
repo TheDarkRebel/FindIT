@@ -99,7 +99,6 @@ public class MainWindow : Window {
     ComboBox tagQuery = new();
     DatePicker from = new(), to = new();
     readonly Dictionary<string, FrameworkElement> tutorialTargets = [];
-    FrameworkElement? tutorialHighlight;
     TutorialWindow? activeTutorial;
     readonly List<FileSystemWatcher> indexWatchers = [];
     readonly DispatcherTimer indexDebounceTimer = new() { Interval = TimeSpan.FromSeconds(3) };
@@ -224,24 +223,29 @@ public class MainWindow : Window {
         }
     }
     void ShowTutorialStep(int index) {
-        ClearTutorialHighlight();
         var keys = new[] { "add-root", "exclude", "scan", "query", "results", "tags", "sort", "safe", "plan-grid", "confirm", "undo" };
-        if (index <= 2) ShowFolders();
-        else if (index <= 7) ShowSearch();
-        else if (index <= 9) ShowPlan();
-        else ShowJournal();
-        if (!tutorialTargets.TryGetValue(keys[index], out var target)) return;
+        var view = index <= 2 ? "folders" : index <= 7 ? "search" : index <= 9 ? "plan" : "journal";
+        if (currentView != view) {
+            switch (view) {
+                case "folders": ShowFolders(); break;
+                case "search": ShowSearch(); break;
+                case "plan": ShowPlan(); break;
+                case "journal": ShowJournal(); break;
+            }
+        }
+        if (!tutorialTargets.TryGetValue(keys[index], out var target)) {
+            ClearTutorialHighlight();
+            return;
+        }
         if (keys[index] == "tags" && target is DataGrid grid) {
             UpdateLayout();
             target = FindVisualChild<DataGridColumnHeader>(grid, header => Equals(header.Column?.Header, "Теги")) ?? target;
         }
-        tutorialHighlight = target;
         target.BringIntoView();
         UpdateLayout();
         ShowTutorialSpotlight(target);
     }
     void ClearTutorialHighlight() {
-        tutorialHighlight = null;
         tutorialOverlay.Children.Clear();
         tutorialOverlay.Visibility = Visibility.Collapsed;
     }
@@ -394,6 +398,11 @@ public class MainWindow : Window {
     }
     void ApplyPaletteAfterLayout(DependencyObject page) {
         ApplyPaletteTo(page, CurrentPalette);
+        if (activeTutorial != null) {
+            UpdateLayout();
+            ApplyPaletteTo(page, CurrentPalette);
+            return;
+        }
         Dispatcher.BeginInvoke(ApplyPalette, DispatcherPriority.Loaded);
     }
     Brush HeadingAccent() {
@@ -620,7 +629,16 @@ public class MainWindow : Window {
             Template = tagInputTemplate, ItemContainerStyle = tagItemStyle,
             ItemsSource = KnownTags(), ToolTip = "Выберите тег или введите часть названия", Margin = new Thickness(0, 0, 10, 0) };
         from = DateField("Изменён с"); to = DateField("Изменён по");
-        foreach (var pair in new (string, FrameworkElement)[] { ("Часть имени", query), ("Тип", type), ("Тег", tagQuery), ("Дата с", from), ("Дата по", to) }) { var s = new StackPanel(); s.Children.Add(new TextBlock { Text = pair.Item1, Margin = new Thickness(0,0,0,5) }); s.Children.Add(pair.Item2); filters.Children.Add(s); }
+        foreach (var (label, field) in new (string, FrameworkElement)[] {
+            ("Часть имени", query), ("Тип", type), ("Тег", tagQuery), ("Дата с", from), ("Дата по", to)
+        }) {
+            var group = new StackPanel();
+            var caption = new TextBlock { Text = label, Margin = new Thickness(0, 0, 0, 5) };
+            caption.SetResourceReference(TextBlock.ForegroundProperty, "PaletteText");
+            group.Children.Add(caption);
+            group.Children.Add(field);
+            filters.Children.Add(group);
+        }
         Top(page, filters);
         var actions = new DockPanel();
         Top(page, actions);
@@ -852,11 +870,33 @@ public class MainWindow : Window {
             Work(() => { engine.Execute(selected, true); engine.Scan(); }, () => { planGrid?.Items.Refresh(); status.Text = $"Выполнено: {selected.Count(r => r.Status == "Выполнено")} из {selected.Count}. Подробности — в плане и журнале."; });
         }, true);
         actions.Children.Add(confirm); tutorialTargets["confirm"] = confirm;
-        planGrid = Grid(true); planGrid.Columns.Add(new DataGridComboBoxColumn { Header = "Участие", SelectedItemBinding = new Binding("Participation"), ItemsSource = new[] { "Включён", "Пропущен" }, Width = 105 }); Column(planGrid, "Исходная рекомендация", "Category", 145); Column(planGrid, "Исходный путь", "Source", 300); Column(planGrid, "Точный целевой путь (можно изменить)", "Target", 340, false); Column(planGrid, "Проверка / результат", "Status", 300); planGrid.ItemsSource = plan;
+        planGrid = Grid(true);
+        planGrid.RowHeight = double.NaN;
+        planGrid.MinRowHeight = 34;
+        planGrid.Columns.Add(new DataGridComboBoxColumn {
+            Header = "Участие", SelectedItemBinding = new Binding(nameof(PlanRow.Participation)),
+            ItemsSource = new[] { "Включён", "Пропущен" }, Width = 105
+        });
+        Column(planGrid, "Категория", nameof(PlanRow.Category), 110);
+        planGrid.Columns.Add(PlanPathColumn("Исходный путь", nameof(PlanRow.Source), true));
+        planGrid.Columns.Add(PlanPathColumn("Целевой путь (можно изменить)", nameof(PlanRow.Target), false));
+        Column(planGrid, "Проверка / результат", nameof(PlanRow.Status), 150);
+        planGrid.ItemsSource = plan;
         tutorialTargets["plan-grid"] = planGrid;
         planGrid.CellEditEnding += (_, e) => { if (e.Row.Item is PlanRow r && r.SkipReason == null) r.Status = "Требуется повторная проверка"; };
         page.Children.Add(planGrid);
         ApplyPaletteAfterLayout(page);
+    }
+    static DataGridTextColumn PlanPathColumn(string title, string property, bool readOnly) {
+        var text = new Style(typeof(TextBlock), DataGridTextColumn.DefaultElementStyle);
+        text.Setters.Add(new Setter(TextBlock.TextWrappingProperty, TextWrapping.Wrap));
+        var editor = new Style(typeof(TextBox), DataGridTextColumn.DefaultEditingElementStyle);
+        editor.Setters.Add(new Setter(TextBox.TextWrappingProperty, TextWrapping.Wrap));
+        return new DataGridTextColumn {
+            Header = title, Binding = new Binding(property), IsReadOnly = readOnly,
+            Width = new DataGridLength(1, DataGridLengthUnitType.Star), MinWidth = 160,
+            ElementStyle = text, EditingElementStyle = editor
+        };
     }
     void ShowJournal() {
         currentView = "journal";
